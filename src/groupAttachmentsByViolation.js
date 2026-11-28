@@ -488,7 +488,7 @@ function rowsOfPhotos(sorted) {
 // whole batch for a row, so a variant read by one photo and its clean spelling
 // read by another answer the same group. The chosen group still comes from
 // `photos`, so a row with fewer photos than the batch prints its own plate.
-function plateForPhotos(photos, { foldFrom = photos } = {}) {
+export function plateForPhotos(photos, { foldFrom = photos } = {}) {
   const { stats, find: localFind } = buildPlateStats(photos);
 
   if (stats.size === 0) {

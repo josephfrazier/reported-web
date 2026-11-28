@@ -6,12 +6,10 @@
 // the calls do nothing.
 let send = null;
 
-// eslint-disable-next-line no-unused-vars
-const setBatchGroupingSender = sender => {
+export const setBatchGroupingSender = sender => {
   send = sender;
 };
 
-// eslint-disable-next-line import/prefer-default-export
 export const captureBatchGroupingEvent = payload => {
   if (send) {
     send(payload);

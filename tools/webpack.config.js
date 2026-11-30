@@ -96,7 +96,7 @@ const config = {
 
   resolve: {
     // Allow absolute paths in imports, e.g. import Button from 'components/Button'
-    // Keep in sync with .flowconfig and .eslintrc
+    // Keep in sync with .eslintrc
     modules: ['node_modules', 'src'],
   },
 
@@ -132,16 +132,14 @@ const config = {
                 debug: false,
               },
             ],
-            // Flow
-            // https://github.com/babel/babel/tree/master/packages/babel-preset-flow
-            '@babel/preset-flow',
             // JSX
             // https://github.com/babel/babel/tree/master/packages/babel-preset-react
             ['@babel/preset-react', { development: isDebug }],
           ],
           plugins: [
+            // Transform class fields, now part of the ECMAScript standard
+            '@babel/plugin-transform-class-properties',
             // Experimental ECMAScript proposals
-            '@babel/plugin-proposal-class-properties',
             '@babel/plugin-syntax-dynamic-import',
             // Treat React JSX elements as value types and hoist them to the highest scope
             // https://github.com/babel/babel/tree/master/packages/babel-plugin-transform-react-constant-elements

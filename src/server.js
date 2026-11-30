@@ -26,6 +26,11 @@ import { geosearch } from './geoclient.js';
 import getVehicleType from './getVehicleType.js';
 import srlookup from './srlookup.js';
 import getSubmissionsWithTasks from './getSubmissionsWithTasks.js';
+import getPublicSubmission, {
+  caseIdsForSubmissions,
+  PUBLIC_SUBMISSION_FIELDS,
+  publicSubmissionJson,
+} from './getPublicSubmission.js';
 import deleteSubmission from './deleteSubmission.js';
 import createSubmission from './createSubmission.js';
 import uploadAttachment from './uploadAttachment.js';
@@ -60,6 +65,7 @@ import config from './config.js';
 import readLicenseViaALPR from './alpr.js';
 import getReviewAppSource from './getReviewAppSource.js';
 import { relayEnvelope } from './sentryTunnel.js';
+import requestLogging from './requestLogging.js';
 
 // `process.env.BUILD_COMMIT` is not a config var: the build replaces it with
 // the commit it compiled (see tools/webpack.config.js), so a deployed app
@@ -114,8 +120,7 @@ const {
   PARSE_SERVER_URL,
   SHOW_PARSE_SERVER_BANNER,
   HEROKU_RELEASE_VERSION,
-  PLATERECOGNIZER_TOKEN,
-  PLATERECOGNIZER_TOKEN_TWO,
+  PLATERECOGNIZER_TOKEN_LIST,
 } = process.env;
 
 // http://docs.parseplatform.org/js/guide/#getting-started
@@ -123,8 +128,8 @@ const {
 // Requests carry the master key only where a call site opts in with
 // { useMasterKey: true }: the reads that must bypass ACLs, which are
 // submissions belonging to another Parse user with the same email, and the
-// public map's query. Every other request runs as the logged-in user, via an
-// explicit sessionToken, or with no credential at all.
+// public map's queries. Every other request runs as the logged-in user, via
+// an explicit sessionToken, or with no credential at all.
 Parse.initialize(PARSE_APP_ID, PARSE_JAVASCRIPT_KEY, PARSE_MASTER_KEY);
 Parse.serverURL = PARSE_SERVER_URL;
 
@@ -173,6 +178,12 @@ if (!global.navigator.userAgent) {
 }
 
 const app = express();
+
+// Mount this before anything that can answer a request, so redirects, static
+// files and API responses are all counted. Each request adds a compact line to
+// the Heroku log and an `event:http_request` entry to Sentry Logs.
+app.use(requestLogging);
+
 app.use(compression());
 app.use(forceSsl);
 
@@ -227,6 +238,14 @@ app.use('/api/logIn', (req, res) => {
         LastName: user.get('LastName'),
         Phone: user.get('Phone'),
         testify: user.get('testify'),
+        can_be_shared_publicly: user.get('can_be_shared_publicly'),
+        // undefined when absent, thanks to the sparse contract on the user
+        withhold_contact_info_from_nypd: user.get(
+          'withhold_contact_info_from_nypd',
+        ),
+        receive_nypd_sr_updates_by_email: user.get(
+          'receive_nypd_sr_updates_by_email',
+        ),
       });
     })
     .catch(handlePromiseRejection(res));
@@ -292,6 +311,11 @@ app.use('/saveUser', (req, res) => {
         LastName: req.body.LastName,
         Phone: req.body.Phone,
         testify: req.body.testify,
+        can_be_shared_publicly: req.body.can_be_shared_publicly,
+        withhold_contact_info_from_nypd:
+          req.body.withhold_contact_info_from_nypd,
+        receive_nypd_sr_updates_by_email:
+          req.body.receive_nypd_sr_updates_by_email,
       }),
     )
     .then(user => res.json(user))
@@ -299,8 +323,8 @@ app.use('/saveUser', (req, res) => {
 });
 
 app.use('/api/geosearch', (req, res) => {
-  const { lat, long } = req.body;
-  geosearch({ lat, long })
+  const { lat, long, address } = req.body;
+  geosearch({ lat, long, address })
     .then(body => res.json(body))
     .catch(handlePromiseRejection(res));
 });
@@ -436,6 +460,7 @@ app.use('/submit', (req, res) => {
       reportDescription,
       can_be_shared_publicly: can_be_shared_publiclyString, // eslint-disable-line camelcase
       withhold_contact_info_from_nypd: withhold_contact_info_from_nypdString, // eslint-disable-line camelcase
+      receive_nypd_sr_updates_by_email: receive_nypd_sr_updates_by_emailString, // eslint-disable-line camelcase
       latitude: latitudeString,
       longitude: longitudeString,
       formatted_address, // eslint-disable-line camelcase
@@ -447,6 +472,9 @@ app.use('/submit', (req, res) => {
     // eslint-disable-next-line camelcase
     const withhold_contact_info_from_nypd =
       withhold_contact_info_from_nypdString === 'true'; // eslint-disable-line camelcase
+    // eslint-disable-next-line camelcase
+    const receive_nypd_sr_updates_by_email =
+      receive_nypd_sr_updates_by_emailString === 'true'; // eslint-disable-line camelcase
     const latitude = Number(latitudeString);
     const longitude = Number(longitudeString);
 
@@ -483,6 +511,7 @@ app.use('/submit', (req, res) => {
       attachmentData,
       versionNumber: Number(HEROKU_RELEASE_VERSION.slice(1)),
       withhold_contact_info_from_nypd, // eslint-disable-line camelcase
+      receive_nypd_sr_updates_by_email, // eslint-disable-line camelcase
     })
       .then(submission => {
         console.info({ submission });
@@ -502,8 +531,18 @@ app.use('/submit', (req, res) => {
 // adapted from https://docs.platerecognizer.com/?javascript#license-plate-recognition
 app.use(
   '/platerecognizer',
+  // Stamped before multer reads the body, so the handler can report how much
+  // of the request was the browser sending the photo and the parser taking it
+  // in. Express runs this as soon as the headers are in; the handler below
+  // waits for the last byte.
+  (req, res, next) => {
+    req.platerecognizerArrivedAt = Date.now();
+    next();
+  },
   upload.single('attachmentFile'),
   async (req, res) => {
+    const handlerStartedAt = Date.now();
+
     try {
       await authenticateRequest(req, res)();
     } catch (error) {
@@ -511,20 +550,40 @@ app.use(
       return;
     }
 
+    const readStartedAt = Date.now();
     const attachmentBuffer = req.file.buffer;
+
+    // Where the request's time went, in milliseconds: what this handler spent,
+    // plus the phases readLicenseViaALPR records as it works. The reading goes
+    // back with them, because the same photo added twice answers from the
+    // cache with an identical processing_time, and these numbers are the only
+    // way to tell a read that was fast from a read that never happened. A
+    // review app's log is not a place the person testing it can watch, so the
+    // response carries the same breakdown the log gets.
+    const timings = {
+      upload: handlerStartedAt - req.platerecognizerArrivedAt,
+      auth: readStartedAt - handlerStartedAt,
+    };
 
     readLicenseViaALPR({
       attachmentBuffer,
-      PLATERECOGNIZER_TOKEN,
-      PLATERECOGNIZER_TOKEN_TWO,
+      PLATERECOGNIZER_TOKEN_LIST,
+      timings,
     })
-      .then(data => res.json(data))
+      .then(data => {
+        timings.read = Date.now() - readStartedAt;
+        // Up to the moment the response is built. What the browser measures
+        // for itself is this plus the response's trip back.
+        timings.total = Date.now() - req.platerecognizerArrivedAt;
+        console.info('/platerecognizer timings', timings);
+        res.json({ ...data, timings });
+      })
       .catch(handlePromiseRejection(res));
   },
 );
 
 // ported from https://github.com/jeffrono/Reported/blob/19b588171315a3093d53986f9fb995059f5084b4/v2/enrich_functions.rb#L325-L346
-app.use('/getVehicleType/:licensePlate/:licenseState?', (req, res) => {
+app.use('/getVehicleType/:licensePlate{/:licenseState}', (req, res) => {
   const { licensePlate = 'GNS7685', licenseState = 'NY' } = req.params;
   getVehicleType({ licensePlate, licenseState })
     .then(({ result }) => res.json({ result }))
@@ -539,20 +598,6 @@ app.get('/submissions-map', async (req, res) => {
   await resolveSsrSession({ req, res });
   res.sendFile(path.resolve(__dirname, 'public', 'submissions-map.html'));
 });
-
-const POLYGON_FIELDS = [
-  'location',
-  'timeofreport',
-  'license',
-  'state',
-  'typeofcomplaint',
-  'loc1_address',
-  'reqnumber',
-  'photoData0',
-  'photoData1',
-  'photoData2',
-  'can_be_shared_publicly',
-];
 
 const POLYGON_RESULT_LIMIT = 10000;
 
@@ -603,7 +648,7 @@ app.get('/api/submissions-in-polygon', (req, res) => {
   query.equalTo('can_be_shared_publicly', true);
   query.notEqualTo('license', 'TEST');
   query.limit(POLYGON_RESULT_LIMIT);
-  query.select(POLYGON_FIELDS);
+  query.select(PUBLIC_SUBMISSION_FIELDS);
 
   query
     // The submissions this returns belong to other users by design (that is
@@ -612,18 +657,52 @@ app.get('/api/submissions-in-polygon', (req, res) => {
     // creation time instead would expose every field the reporters did not
     // agree to share (name, phone, and so on), so the master key stays.
     .find({ useMasterKey: true })
-    .then(parseResults => {
-      const results = parseResults.map(obj => {
-        const json = obj.toJSON();
-        return Object.fromEntries(
-          POLYGON_FIELDS.map(k => [k, json[k] ?? null]),
-        );
-      });
+    .then(async parseResults => {
+      const caseIds = await caseIdsForSubmissions(parseResults);
+      const results = parseResults.map(submission => ({
+        ...publicSubmissionJson(submission),
+        case_ids: [...(caseIds.get(submission.id) || [])],
+      }));
 
       res.json({
         results,
         capped: parseResults.length >= POLYGON_RESULT_LIMIT,
       });
+    })
+    .catch(handlePromiseRejection(res));
+});
+
+app.get('/api/submission', (req, res) => {
+  const { objectId } = req.query;
+  const caseId = req.query.case_id;
+
+  const hasObjectId = typeof objectId === 'string' && objectId.trim() !== '';
+  const hasCaseId = typeof caseId === 'string' && caseId.trim() !== '';
+  if (hasObjectId === hasCaseId) {
+    res.status(400).json({
+      error: 'Provide exactly one of "objectId" or "case_id".',
+    });
+    return;
+  }
+
+  const identifier = hasObjectId ? objectId.trim() : caseId.trim();
+  if (identifier.length > 100) {
+    res.status(400).json({ error: 'The identifier is too long.' });
+    return;
+  }
+
+  getPublicSubmission({
+    objectId: hasObjectId ? identifier : undefined,
+    caseId: hasCaseId ? identifier : undefined,
+  })
+    .then(submission => {
+      if (!submission) {
+        // A private, test, or missing submission all look the same here, so
+        // the route cannot confirm that a private submission exists.
+        res.status(404).json({ error: 'Submission not found.' });
+        return;
+      }
+      res.json({ submission });
     })
     .catch(handlePromiseRejection(res));
 });
@@ -648,7 +727,7 @@ app.get('/installHook.js.map', (req, res) => {
 //
 // Register server-side rendering middleware
 // -----------------------------------------------------------------------------
-app.get('*', async (req, res, next) => {
+app.get('/{*splat}', async (req, res, next) => {
   try {
     const css = new Set();
 
@@ -671,7 +750,8 @@ app.get('*', async (req, res, next) => {
     // Decide whether this page is logged in, and migrate a legacy visitor
     // whose state cookie still holds their password (see session.js). Never
     // rejects: the page renders even if Parse is unreachable.
-    const { sessionPresent, homeState } = await resolveSsrSession({ req, res });
+    const { sessionPresent, homeState, sessionUserFields } =
+      await resolveSsrSession({ req, res });
     if (homeState) {
       // resolveSsrSession may have rewritten the state cookie (stripping the
       // password); the route must render the rewritten state, not the
@@ -691,6 +771,7 @@ app.get('*', async (req, res, next) => {
       reviewAppLabel,
       cookies,
       sessionPresent,
+      sessionUserFields,
       // The twins below are wild, be careful!
       pathname: req.path,
       query: req.query,

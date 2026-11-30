@@ -46,10 +46,6 @@ module.exports = {
   // coverageReporters: [], // [array<string>]
   // coverageThreshold: {}, // [object]
 
-  // Installs parse-server (kept out of package.json/yarn.lock, see
-  // jest.globalSetup.js) before any test runs.
-  globalSetup: '<rootDir>/jest.globalSetup.js', // [string]
-
   globals: {
     __DEV__: true,
   },
@@ -69,6 +65,12 @@ module.exports = {
     '\\.(css|less|styl|scss|sass|sss)$': 'identity-obj-proxy',
   },
 
+  // Jest's own resolver, with one retry for a lookup that comes back empty:
+  // the checkout is a `virtiofs` share, where a stat can miss for a moment
+  // under the load of a full run, and jest-resolve keeps a miss for the life
+  // of the worker. See the file for the failure it causes.
+  resolver: '<rootDir>/tools/lib/jestResolver.js',
+
   // modulePathIgnorePatterns: // [array<string>]
   // modulePaths: // [array<string>]
   // notify: false, // [boolean]
@@ -86,7 +88,10 @@ module.exports = {
   // snapshotSerializers: // [array<string>]
   testEnvironment: 'jsdom',
   // testMatch: // [array<string>]
-  // testPathIgnorePatterns: // [array<string>]
+  // Keep Jest out of local Claude Code worktrees under `.claude/`: they are
+  // full checkouts of this repo, so their `src/**/*.test.js` files would run
+  // as duplicate suites.
+  testPathIgnorePatterns: ['/node_modules/', '/.claude/'],
   // testRegex: // [string]
   // testResultsProcessor: // [string]
   // testRunner: // [string]

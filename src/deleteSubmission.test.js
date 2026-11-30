@@ -1,26 +1,17 @@
 /**
  * @jest-environment node
  *
- * Runs against a real Parse Server 2.8.4 (the version prod runs) backed by a
+ * Runs against a real Parse Server 9.4.0 (the version production will run once
+ * https://github.com/josephfrazier/reported-web/pull/713 is merged) backed by a
  * real MongoDB 4.4 started in-memory by mongodb-memory-server, so the actual
  * deletion and ownership-check semantics are exercised instead of a fake.
  */
-
-import net from 'net';
 
 import Parse from 'parse/node';
 import stringify from 'json-stringify-safe';
 
 import deleteSubmission from './deleteSubmission.js';
-
-const { MongoMemoryServer } = require('mongodb-memory-server');
-// parse-server is deliberately installed on demand instead of being a project
-// dependency (see jest.globalSetup.js)
-const { ParseServer } = require('parse-server');
-
-// parse-server skips its cloud/URL verification (and test-unfriendly process
-// listeners) when TESTING is set. Must be set before it is constructed.
-process.env.TESTING = '1';
+import startRealParseServer from './testUtils/realParseServer.js';
 
 jest.setTimeout(30000);
 
@@ -31,8 +22,7 @@ const authenticate = jest.fn(() =>
 );
 
 describe('deleteSubmission', () => {
-  let mongo;
-  let parseServer;
+  let stopParseServer;
   let ownedSubmission;
   let iosStyleSubmission;
   let otherUsersSubmission;
@@ -40,63 +30,23 @@ describe('deleteSubmission', () => {
   let emailOwnedSubmission;
   let pointerAccount;
   let pointerOnlySubmission;
+  let sentSubmission;
+  let reqnumberedSubmission;
+  let taskedSubmission;
+  let pendingTaskSubmission;
 
   beforeAll(async () => {
-    // MongoDB 4.4 is the newest version whose wire protocol parse-server
-    // 2.8.4's bundled mongodb driver can talk to. Note: the binary must be
-    // downloaded once (mongodb-memory-server caches it), and on Ubuntu 24+
-    // mongod 4.4 needs libssl1.1 installed.
-    mongo = await MongoMemoryServer.create({ binary: { version: '4.4.14' } });
-
-    // create() can resolve a moment before mongod accepts connections;
-    // parse-server connects to it in its constructor, so wait until the
-    // port actually accepts a TCP connection.
-    const { port } = new URL(mongo.getUri());
-    const attemptConnection = (resolve, reject, attempts) => {
-      const socket = net.connect(Number(port), '127.0.0.1');
-      socket.once('connect', () => {
-        socket.destroy();
-        resolve();
-      });
-      socket.once('error', () => {
-        socket.destroy();
-        if (attempts < 100) {
-          setTimeout(
-            () => attemptConnection(resolve, reject, attempts + 1),
-            50,
-          );
-        } else {
-          reject(new Error('mongod never accepted connections'));
-        }
-      });
-    };
-    await new Promise((resolve, reject) => {
-      attemptConnection(resolve, reject, 0);
-    });
-
-    parseServer = ParseServer.start(
-      {
-        databaseURI: mongo.getUri(),
-        appId: 'test-app',
-        masterKey: 'test-master',
-        // Only used as a placeholder; the client points at the real port.
-        serverURL: 'http://localhost/parse',
-        mountPath: '/parse',
-        port: 0,
-        verbose: false,
-      },
-      () => {},
-    );
-    await new Promise((resolve, reject) => {
-      parseServer.server.once('listening', resolve);
-      parseServer.server.once('error', reject);
-    });
-    // parse-server initializes its own nested parse SDK; ours needs it too.
     // deleteSubmission() fetches and destroys with the master key, because a
     // submission made by the mobile client belongs to a different Parse user
     // (see the iOS-style entry below), so it is passed here.
-    Parse.initialize('test-app', undefined, 'test-master');
-    Parse.serverURL = `http://localhost:${parseServer.server.address().port}/parse`;
+    const { stop } = await startRealParseServer({
+      masterKey: 'test-master',
+      // parse-server 5+ defaults client class creation to off. These tests
+      // save `submission`/`tasks` objects as an ordinary client, and in
+      // production both classes already exist in the schema.
+      serverOptions: { allowClientClassCreation: true },
+    });
+    stopParseServer = stop;
 
     const Submission = Parse.Object.extend('submission');
 
@@ -153,13 +103,42 @@ describe('deleteSubmission', () => {
       new Date('2026-09-03T11:00:00.000Z'),
     );
     await pointerOnlySubmission.save();
+
+    // A submission the backend has sent to 311 carries a status, a service
+    // request number, or a task with the request's case id.
+    sentSubmission = new Submission();
+    sentSubmission.set('Username', username);
+    sentSubmission.set('status', 1);
+    await sentSubmission.save();
+
+    reqnumberedSubmission = new Submission();
+    reqnumberedSubmission.set('Username', username);
+    reqnumberedSubmission.set('reqnumber', 'TLC-12345');
+    await reqnumberedSubmission.save();
+
+    taskedSubmission = new Submission();
+    taskedSubmission.set('Username', username);
+    await taskedSubmission.save();
+
+    const Task = Parse.Object.extend('tasks');
+
+    const sentTask = new Task();
+    sentTask.set('submission', taskedSubmission);
+    sentTask.set('case_id', 'TLC-12345');
+    await sentTask.save();
+
+    // A task without a case id is a report the backend has taken up, before
+    // its case id arrives.
+    pendingTaskSubmission = new Submission();
+    pendingTaskSubmission.set('Username', username);
+    await pendingTaskSubmission.save();
+
+    const pendingTask = new Task();
+    pendingTask.set('submission', pendingTaskSubmission);
+    await pendingTask.save();
   });
 
-  afterAll(async () => {
-    await new Promise(resolve => parseServer.server.close(resolve));
-    parseServer.handleShutdown();
-    await mongo.stop();
-  });
+  afterAll(() => stopParseServer());
 
   const Submission = Parse.Object.extend('submission');
   const callDeleteSubmission = objectId =>
@@ -258,5 +237,57 @@ describe('deleteSubmission', () => {
     expect(JSON.parse(stringify({ error: nonexistentError }))).toEqual(
       JSON.parse(stringify({ error: someoneElsesError })),
     );
+  });
+
+  test('rejects a submission with a 311 status', async () => {
+    await expect(callDeleteSubmission(sentSubmission.id)).rejects.toMatchObject(
+      {
+        message:
+          'this submission has already been sent to 311, so it cannot be deleted',
+      },
+    );
+
+    const query = new Parse.Query(Submission);
+    const stillThere = await query.get(sentSubmission.id);
+    expect(stillThere.id).toBe(sentSubmission.id);
+  });
+
+  test('rejects a submission with a 311 service request number', async () => {
+    await expect(
+      callDeleteSubmission(reqnumberedSubmission.id),
+    ).rejects.toMatchObject({
+      message:
+        'this submission has already been sent to 311, so it cannot be deleted',
+    });
+
+    const query = new Parse.Query(Submission);
+    const stillThere = await query.get(reqnumberedSubmission.id);
+    expect(stillThere.id).toBe(reqnumberedSubmission.id);
+  });
+
+  test('rejects a submission with a 311 task', async () => {
+    await expect(
+      callDeleteSubmission(taskedSubmission.id),
+    ).rejects.toMatchObject({
+      message:
+        'this submission has already been sent to 311, so it cannot be deleted',
+    });
+
+    const query = new Parse.Query(Submission);
+    const stillThere = await query.get(taskedSubmission.id);
+    expect(stillThere.id).toBe(taskedSubmission.id);
+  });
+
+  test('rejects a submission whose task has no case number yet', async () => {
+    await expect(
+      callDeleteSubmission(pendingTaskSubmission.id),
+    ).rejects.toMatchObject({
+      message:
+        'this submission has already been sent to 311, so it cannot be deleted',
+    });
+
+    const query = new Parse.Query(Submission);
+    const stillThere = await query.get(pendingTaskSubmission.id);
+    expect(stillThere.id).toBe(pendingTaskSubmission.id);
   });
 });

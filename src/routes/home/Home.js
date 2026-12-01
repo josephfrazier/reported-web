@@ -8,7 +8,6 @@
  */
 
 import React from 'react';
-import ReactDOM from 'react-dom';
 import PropTypes from 'prop-types';
 import withStyles from 'isomorphic-style-loader/withStyles';
 import * as blobUtil from 'blob-util';
@@ -23,7 +22,6 @@ import {
   GoogleMap,
   Marker,
 } from 'react-google-maps';
-import { MAP } from 'react-google-maps/lib/constants';
 import debounce from 'debounce-promise';
 import { detectFromBuffer } from 'mime-bytes/file-type-detector';
 import MP4Box from 'mp4box';
@@ -48,7 +46,10 @@ import marx from 'marx-css/css/marx.css';
 import usStateNames, { licenseStateName } from '../../usStateNames.js';
 import homeStyles from './Home.css';
 
+import CommitFooter from '../../components/CommitFooter.js';
+import NycAddressAutocomplete from '../../components/NycAddressAutocomplete.js';
 import PreviousSubmissionsList from '../../components/PreviousSubmissionsList.js';
+import GOOGLE_MAPS_API_KEY from '../../googleMapsApiKey.js';
 import {
   HOME_STATE_COOKIE,
   HOME_STATE_MAX_AGE,
@@ -72,8 +73,6 @@ import {
   removeCachedSubmission,
   writeCachedSubmissions,
 } from './submissionsCache.js';
-
-const GOOGLE_MAPS_API_KEY = 'AIzaSyDlwm2ykA0ohTXeVepQYvkcmdjz2M2CKEI';
 
 // The value is an object; the serialization (and the cookie's attributes)
 // live in src/homeStateCookie.js, which the server also uses to read and
@@ -4698,29 +4697,7 @@ class Home extends React.Component {
                   </a>
                 </div>
 
-                {this.props.commitHash && (
-                  <div
-                    style={{
-                      clear: 'both',
-                      textAlign: 'center',
-                      fontSize: '0.75rem',
-                      color: '#999',
-                      paddingTop: '1rem',
-                    }}
-                  >
-                    <a
-                      href={`https://github.com/josephfrazier/reported-web/commit/${this.props.commitHash}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      // marx.css colours anchors blue and strips their underline,
-                      // so keep the footer's grey and put the underline back to
-                      // mark the hash as a link.
-                      style={{ color: 'inherit', textDecoration: 'underline' }}
-                    >
-                      {this.props.commitHash}
-                    </a>
-                  </div>
-                )}
+                <CommitFooter commitHash={this.props.commitHash} />
               </main>
             </div>
           </div>
@@ -4748,91 +4725,6 @@ Home.defaultProps = {
   reviewAppUrl: undefined,
   reviewAppLabel: undefined,
   initialState: null,
-};
-
-// Google's SearchBox widget cannot keep its predictions inside a region: the
-// `bounds` option only biases them, so a search for a name that also occurs
-// outside NYC (e.g. "Foodtown van") still offers the out-of-town matches. The
-// Autocomplete widget accepts the same bounds and, with `strictBounds`, uses
-// them as a filter rather than a hint, so the list holds NYC locations only.
-const NYC_BOUNDS = {
-  east: -73.700272,
-  north: 40.915256,
-  south: 40.496044,
-  west: -74.255735,
-};
-
-export class NycAddressAutocomplete extends React.Component {
-  constructor(props) {
-    super(props);
-    // A map control is a plain DOM node, so render the input into a container
-    // of our own, then hand it to the map once the map has mounted and its
-    // control containers exist.
-    this.containerElement = document.createElement('div');
-  }
-
-  componentDidMount() {
-    const { onAutocompleteMounted, onPlacesChanged } = this.props;
-    this.input = this.containerElement.querySelector('input');
-    const autocomplete = new window.google.maps.places.Autocomplete(
-      this.input,
-      {
-        bounds: NYC_BOUNDS,
-        componentRestrictions: { country: 'us' },
-        strictBounds: true,
-      },
-    );
-    autocomplete.addListener('place_changed', onPlacesChanged);
-    onAutocompleteMounted(autocomplete);
-    this.controls =
-      this.context[MAP].controls[window.google.maps.ControlPosition.TOP_LEFT];
-    this.controls.push(this.input);
-  }
-
-  componentWillUnmount() {
-    // React removes the input from `containerElement` as it unmounts, so put
-    // the input back in there before that happens.
-    const index = this.controls.getArray().indexOf(this.input);
-    if (index !== -1) {
-      this.containerElement.appendChild(this.controls.removeAt(index));
-    }
-  }
-
-  render() {
-    const { onSearchInputMounted } = this.props;
-
-    return ReactDOM.createPortal(
-      <input
-        ref={onSearchInputMounted}
-        type="text"
-        placeholder="Search..."
-        style={{
-          boxSizing: `border-box`,
-          border: `1px solid transparent`,
-          width: `calc(100% - 50px)`,
-          height: `32px`,
-          marginTop: `6px`,
-          padding: `0 12px`,
-          borderRadius: `3px`,
-          boxShadow: `0 2px 6px rgba(0, 0, 0, 0.3)`,
-          fontSize: `16px`,
-          outline: `none`,
-          textOverflow: `ellipses`,
-        }}
-      />,
-      this.containerElement,
-    );
-  }
-}
-
-NycAddressAutocomplete.propTypes = {
-  onAutocompleteMounted: PropTypes.func.isRequired,
-  onSearchInputMounted: PropTypes.func.isRequired,
-  onPlacesChanged: PropTypes.func.isRequired,
-};
-
-NycAddressAutocomplete.contextTypes = {
-  [MAP]: PropTypes.object,
 };
 
 const MyMapComponentPure = props => {

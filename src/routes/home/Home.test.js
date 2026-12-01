@@ -28,7 +28,8 @@ import Modal from 'react-modal';
 import Dropzone from '@josephfrazier/react-dropzone';
 import { MAP } from 'react-google-maps/lib/constants';
 import App from '../../components/App.js';
-import Home, { NycAddressAutocomplete } from './Home.js';
+import NycAddressAutocomplete from '../../components/NycAddressAutocomplete.js';
+import Home from './Home.js';
 import boroughBoundariesFeatureCollection from '../../boroughBoundaries.js';
 import {
   readCachedSubmissions,

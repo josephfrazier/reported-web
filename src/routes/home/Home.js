@@ -48,6 +48,7 @@ import marx from 'marx-css/css/marx.css';
 import usStateNames, { licenseStateName } from '../../usStateNames.js';
 import homeStyles from './Home.css';
 
+import CommitFooter from '../../components/CommitFooter.js';
 import PreviousSubmissionsList from '../../components/PreviousSubmissionsList.js';
 import {
   HOME_STATE_COOKIE,
@@ -4698,29 +4699,7 @@ class Home extends React.Component {
                   </a>
                 </div>
 
-                {this.props.commitHash && (
-                  <div
-                    style={{
-                      clear: 'both',
-                      textAlign: 'center',
-                      fontSize: '0.75rem',
-                      color: '#999',
-                      paddingTop: '1rem',
-                    }}
-                  >
-                    <a
-                      href={`https://github.com/josephfrazier/reported-web/commit/${this.props.commitHash}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      // marx.css colours anchors blue and strips their underline,
-                      // so keep the footer's grey and put the underline back to
-                      // mark the hash as a link.
-                      style={{ color: 'inherit', textDecoration: 'underline' }}
-                    >
-                      {this.props.commitHash}
-                    </a>
-                  </div>
-                )}
+                <CommitFooter commitHash={this.props.commitHash} />
               </main>
             </div>
           </div>

@@ -154,9 +154,16 @@ const applyCaptchaToken = async (page, token) => {
     );
   }
   await page.evaluate(value => {
-    // The page writes its own reCAPTCHA token into these fields. Lock the
-    // value to the solver's token so form serialization cannot read the
-    // page's token.
+    // The browser's form serialization reads the element's internal value,
+    // not the JavaScript property. Set that value first, then lock the
+    // property so the page's own reCAPTCHA callback cannot change it.
+    const setValue = field => {
+      const proto =
+        field instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(field, value);
+    };
     const lockValue = field => {
       Object.defineProperty(field, 'value', {
         configurable: true,
@@ -168,10 +175,12 @@ const applyCaptchaToken = async (page, token) => {
     if (!hidden) {
       throw new Error('the captcha field is missing');
     }
+    setValue(hidden);
     lockValue(hidden);
     for (const field of document.querySelectorAll(
       'textarea[name="g-recaptcha-response"], input[name="g-recaptcha-response"]',
     )) {
+      setValue(field);
       lockValue(field);
     }
   }, token);

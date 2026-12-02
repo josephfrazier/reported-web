@@ -1,0 +1,1159 @@
+import React from 'react';
+import PropTypes from 'prop-types';
+import axios from 'axios';
+import exifr from 'exifr/dist/full.umd.js';
+import withStyles from 'isomorphic-style-loader/withStyles';
+import CommitFooter from '../../components/CommitFooter.js';
+import {
+  readStoredContact,
+  writeStoredContact,
+} from '../../potholes/contactStorage.js';
+import potholeLocationFields, {
+  BOROUGH_NAMES,
+} from '../../potholes/locationFields.js';
+import PotholesMap from './PotholesMap.js';
+import s from './Potholes.css';
+
+const MAX_PHOTOS = 3;
+const MAX_PHOTO_BYTES = 20 * 1000 * 1000;
+const POLL_INTERVAL_MS = 4000;
+const STORAGE_KEY = 'reportedWebPotholesJobs';
+const CHECK_STATUS_URL =
+  'https://a841-dotvweb01.nyc.gov/Potholeform/ViewController/CheckStatus.aspx';
+
+const TERMINAL_STATUSES = new Set([
+  'done',
+  'ready_to_submit',
+  'captcha_required',
+  'form_rejected',
+  'submitted_unknown',
+  'error',
+  'expired',
+  'interrupted',
+]);
+
+const isTerminal = job => TERMINAL_STATUSES.has(job.status);
+const isActive = job => !isTerminal(job);
+
+// From `submitting` onward the final DOT submit may already have been
+// clicked, so a job lost to a server restart must not invite a blind retry.
+const FINAL_SUBMIT_STEPS = new Set([
+  'submitting',
+  'capturing_defect_id',
+  'uploading_photos',
+]);
+
+const STEP_LABELS = {
+  queued: 'Waiting in the queue',
+  launching_browser: 'Launching the browser',
+  loading_form: 'Opening the DOT form',
+  filling_form: 'Filling in your contact details',
+  solving_captcha: "Solving DOT's captcha",
+  advancing_to_location: 'Advancing to the location page',
+  filling_location: 'Filling in the pothole location',
+  ready_to_submit: 'Form filled, not filed',
+  submitting: 'Submitting to NYC DOT',
+  capturing_defect_id: 'Capturing the defect ID',
+  uploading_photos: 'Attaching your photos',
+  done: 'Report filed',
+  error: 'Something went wrong',
+  captcha_required: 'DOT rejected the automated browser',
+  form_rejected: 'DOT rejected the form',
+  submitted_unknown: 'Submission status unknown',
+  expired: 'The report waited too long',
+  interrupted: 'The server restarted before this report finished',
+};
+
+const stepLabel = job =>
+  STEP_LABELS[job.step] || STEP_LABELS[job.status] || 'Working';
+
+const pad = value => String(value).padStart(2, '0');
+
+const dateToString = date =>
+  `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(
+    date.getUTCDate(),
+  )}`;
+
+const todayString = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
+    now.getDate(),
+  )}`;
+};
+
+const sortJobs = (a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0);
+
+const errorMessage = error =>
+  error?.response?.data?.error?.message ||
+  (typeof error?.response?.data?.error === 'string'
+    ? error.response.data.error
+    : null) ||
+  error?.message ||
+  'Something went wrong.';
+
+const storedJobFields = ({
+  id,
+  status,
+  step,
+  createdAt,
+  updatedAt,
+  finishedAt,
+  defectId,
+  checkStatusUrl,
+  photoAttached,
+  dateDetected,
+  houseNumber,
+  street,
+  borough,
+  specificLocation,
+  possiblyFiled,
+  error,
+  queuePosition,
+}) => ({
+  id,
+  status,
+  step,
+  createdAt,
+  updatedAt,
+  finishedAt,
+  defectId,
+  checkStatusUrl,
+  photoAttached,
+  dateDetected,
+  houseNumber,
+  street,
+  borough,
+  specificLocation,
+  possiblyFiled,
+  error,
+  queuePosition,
+});
+
+const readStoredJobs = userId => {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return [];
+    }
+    const stored = JSON.parse(raw);
+    if (!stored || stored.userId !== userId || !Array.isArray(stored.jobs)) {
+      return [];
+    }
+    return stored.jobs;
+  } catch {
+    return [];
+  }
+};
+
+const writeStoredJobs = (userId, jobs) => {
+  try {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        userId,
+        jobs: jobs.slice(0, 10).map(storedJobFields),
+      }),
+    );
+  } catch {
+    // A full or blocked localStorage must not break the page.
+  }
+};
+
+const mergeJobs = (activeJobs, storedJobs) => {
+  const activeById = new Map(activeJobs.map(job => [job.id, job]));
+  const merged = new Map();
+
+  for (const stored of storedJobs) {
+    const active = activeById.get(stored.id);
+    if (active) {
+      merged.set(active.id, active);
+    } else if (isTerminal(stored)) {
+      merged.set(stored.id, stored);
+    } else {
+      const possiblyFiled =
+        Boolean(stored.possiblyFiled) || FINAL_SUBMIT_STEPS.has(stored.step);
+      merged.set(stored.id, {
+        ...stored,
+        status: 'interrupted',
+        step: 'interrupted',
+        possiblyFiled,
+        error: possiblyFiled
+          ? 'The server restarted during or after the final submit. Check with DOT before submitting again.'
+          : 'The server restarted before this report finished. Please try again.',
+      });
+    }
+  }
+  for (const active of activeJobs) {
+    merged.set(active.id, active);
+  }
+  return [...merged.values()].sort(sortJobs);
+};
+
+class Potholes extends React.Component {
+  static propTypes = {
+    commitHash: PropTypes.string,
+    initialState: PropTypes.object,
+  };
+
+  static defaultProps = {
+    commitHash: null,
+    initialState: null,
+  };
+
+  constructor(props) {
+    super(props);
+    const initial = props.initialState || {};
+    this.state = {
+      loggedIn: Boolean(initial.loginSuccessful),
+      sessionUserId: null,
+      email: initial.email || '',
+      password: '',
+      isLoggingIn: false,
+      loginError: null,
+
+      FirstName: initial.FirstName || '',
+      LastName: initial.LastName || '',
+      Phone: initial.Phone || '',
+
+      photos: [],
+      dateDetected: '',
+      houseNumber: '',
+      street: '',
+      borough: '',
+      specificLocation: '',
+
+      mapCenter: null,
+      mapMarker: null,
+      locationAddress: '',
+      locationError: null,
+      isLocating: false,
+
+      isSubmitting: false,
+      submitError: null,
+      submitNotice: null,
+
+      jobs: [],
+    };
+    this.mounted = false;
+    this.pollTimer = null;
+    this.pollBusy = false;
+    this.autocomplete = null;
+    this.locationRequestId = 0;
+  }
+
+  componentDidMount() {
+    this.mounted = true;
+    this.loadSession();
+  }
+
+  componentWillUnmount() {
+    this.mounted = false;
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    this.state.photos.forEach(photo => URL.revokeObjectURL(photo.previewUrl));
+  }
+
+  setSubmitError = message => {
+    this.setState({ submitError: message, submitNotice: null });
+  };
+
+  handleChange = event => {
+    const { name, value } = event.target;
+    this.setState({ [name]: value }, this.persistContact);
+  };
+
+  persistContact = () => {
+    const { sessionUserId, FirstName, LastName, email, Phone } = this.state;
+    if (!sessionUserId) {
+      return;
+    }
+    writeStoredContact(sessionUserId, { FirstName, LastName, email, Phone });
+  };
+
+  loadSession = async () => {
+    try {
+      const { data } = await axios.get('/api/potholes/session');
+      if (!this.mounted) {
+        return false;
+      }
+      const storedContact = readStoredContact(data.id);
+      this.setState(state => ({
+        loggedIn: true,
+        sessionUserId: data.id,
+        ...(storedContact || {
+          email: data.email || state.email,
+          FirstName: data.FirstName || state.FirstName,
+          LastName: data.LastName || state.LastName,
+          Phone: data.Phone || state.Phone,
+        }),
+      }));
+      await this.loadJobs(data.id);
+      return true;
+    } catch (error) {
+      if (!this.mounted) {
+        return false;
+      }
+      if (error.response?.status === 401) {
+        this.setState({ loggedIn: false, sessionUserId: null });
+        return false;
+      }
+      this.setSubmitError(errorMessage(error));
+      return false;
+    }
+  };
+
+  loadJobs = async userId => {
+    const stored = readStoredJobs(userId);
+    let active = [];
+    try {
+      const { data } = await axios.get('/api/potholes/jobs/active');
+      active = data.jobs || [];
+    } catch (error) {
+      if (error.response?.status === 401) {
+        this.setState({ loggedIn: false, sessionUserId: null });
+        return;
+      }
+      console.error(error);
+    }
+    this.setState({ jobs: mergeJobs(active, stored) }, () => {
+      this.persistJobs();
+      this.startPolling();
+    });
+  };
+
+  startPolling = () => {
+    if (this.pollTimer || !this.state.jobs.some(isActive)) {
+      return;
+    }
+    this.pollTimer = setInterval(this.pollJobs, POLL_INTERVAL_MS);
+    this.pollJobs();
+  };
+
+  pollJobs = async () => {
+    if (this.pollBusy) {
+      return;
+    }
+    const active = this.state.jobs.filter(isActive);
+    if (active.length === 0) {
+      if (this.pollTimer) {
+        clearInterval(this.pollTimer);
+        this.pollTimer = null;
+      }
+      return;
+    }
+
+    this.pollBusy = true;
+    try {
+      const updated = await Promise.all(
+        active.map(async job => {
+          try {
+            const { data } = await axios.get(`/api/potholes/jobs/${job.id}`);
+            return data.job;
+          } catch (error) {
+            if (error.response?.status === 404) {
+              return {
+                ...job,
+                status: 'interrupted',
+                step: 'interrupted',
+                error:
+                  'The server restarted before this report finished. Please try again.',
+              };
+            }
+            if (error.response?.status === 401) {
+              throw error;
+            }
+            console.error(error);
+            return job;
+          }
+        }),
+      );
+      if (!this.mounted) {
+        return;
+      }
+      this.setState(
+        state => {
+          const byId = new Map(state.jobs.map(job => [job.id, job]));
+          updated.forEach(job => byId.set(job.id, job));
+          return { jobs: [...byId.values()].sort(sortJobs) };
+        },
+        () => {
+          this.persistJobs();
+          if (!this.state.jobs.some(isActive) && this.pollTimer) {
+            clearInterval(this.pollTimer);
+            this.pollTimer = null;
+          }
+        },
+      );
+    } catch (error) {
+      if (error.response?.status === 401 && this.mounted) {
+        this.setState({ loggedIn: false, sessionUserId: null });
+        if (this.pollTimer) {
+          clearInterval(this.pollTimer);
+          this.pollTimer = null;
+        }
+      }
+    } finally {
+      this.pollBusy = false;
+    }
+  };
+
+  persistJobs = () => {
+    const { sessionUserId, jobs } = this.state;
+    if (sessionUserId) {
+      writeStoredJobs(sessionUserId, jobs);
+    }
+  };
+
+  addJob = (job, fallbackId) => {
+    const withId = { ...job, id: job.id || fallbackId };
+    this.setState(
+      state => ({
+        jobs: [
+          withId,
+          ...state.jobs.filter(existing => existing.id !== withId.id),
+        ].sort(sortJobs),
+        submitNotice: 'Report queued. You can watch its progress below.',
+      }),
+      () => {
+        this.persistJobs();
+        this.startPolling();
+      },
+    );
+  };
+
+  handleLogIn = async event => {
+    event.preventDefault();
+    this.setState({ isLoggingIn: true, loginError: null });
+    try {
+      await axios.post('/api/logIn', {
+        email: this.state.email,
+        password: this.state.password,
+      });
+      const loaded = await this.loadSession();
+      if (!this.mounted) {
+        return;
+      }
+      this.setState({
+        isLoggingIn: false,
+        password: '',
+        loginError: loaded ? null : 'Could not load your session.',
+      });
+    } catch (error) {
+      if (this.mounted) {
+        this.setState({ isLoggingIn: false, loginError: errorMessage(error) });
+      }
+    }
+  };
+
+  handlePhotoInput = async event => {
+    const input = event.target;
+    const files = Array.from(input.files || []);
+    input.value = '';
+    await this.addPhotos(files);
+  };
+
+  // eslint-disable-next-line class-methods-use-this -- reads the file only
+  readPhoto = async file => {
+    const [parsed, gps] = await Promise.all([
+      exifr.parse(file, ['CreateDate']).catch(() => null),
+      exifr.gps(file).catch(() => null),
+    ]);
+    const createDate = parsed?.CreateDate;
+    return {
+      date:
+        createDate instanceof Date && !Number.isNaN(createDate.valueOf())
+          ? dateToString(createDate)
+          : null,
+      gps:
+        gps && Number.isFinite(gps.latitude) && Number.isFinite(gps.longitude)
+          ? gps
+          : null,
+    };
+  };
+
+  // The map is the only location input: a search result, a clicked pin, a
+  // dragged marker, or a photo's GPS all give coordinates. The reverse
+  // geosearch turns those into the city's official house number, street, and
+  // borough, which is what DOT's form needs.
+  setMapLocation = async ({
+    latitude,
+    longitude,
+    address,
+    recenter = false,
+  }) => {
+    const requestId = this.locationRequestId + 1;
+    this.locationRequestId = requestId;
+    const marker = { lat: latitude, lng: longitude };
+    this.setState(state => ({
+      mapMarker: marker,
+      mapCenter: recenter ? marker : state.mapCenter,
+      isLocating: true,
+      locationError: null,
+      houseNumber: '',
+      street: '',
+      borough: '',
+      locationAddress: '',
+    }));
+
+    try {
+      const { data } = await axios.post('/api/geosearch', {
+        lat: latitude,
+        long: longitude,
+        address,
+      });
+      const fields = potholeLocationFields(data.features || []);
+      if (!this.mounted || requestId !== this.locationRequestId) {
+        return;
+      }
+      if (!fields) {
+        this.setState({
+          isLocating: false,
+          locationError:
+            'Could not find a street address at that spot. Try another location.',
+        });
+        return;
+      }
+      const { address: locationAddress, ...dotFields } = fields;
+      this.setState({
+        ...dotFields,
+        locationAddress,
+        isLocating: false,
+        locationError: null,
+      });
+    } catch (error) {
+      if (!this.mounted || requestId !== this.locationRequestId) {
+        return;
+      }
+      console.error(error);
+      this.setState({
+        isLocating: false,
+        locationError: 'Could not look up that location. Please try again.',
+      });
+    }
+  };
+
+  handleMapClick = ({ latitude, longitude }) => {
+    this.setMapLocation({ latitude, longitude });
+  };
+
+  handleMapMarkerMoved = ({ latitude, longitude }) => {
+    this.setMapLocation({ latitude, longitude });
+  };
+
+  handleAutocompleteMounted = autocomplete => {
+    this.autocomplete = autocomplete;
+  };
+
+  handlePlacesChanged = () => {
+    // `getPlace()` also returns a geometry-less result when the user types
+    // text without picking a prediction, so leave the map where it is then.
+    const place = this.autocomplete?.getPlace();
+    const location = place?.geometry?.location;
+    if (!location) {
+      return;
+    }
+    // Only send an address-like selection. A venue such as "City Hall" can
+    // match the venue itself, which has no house number, while DOT needs a
+    // street address; without it, the pin and PAD supply the nearest one.
+    const selectedAddress = [place.name, place.formatted_address]
+      .filter(Boolean)
+      .find(value => /^\d/.test(value.trim()));
+    this.setMapLocation({
+      latitude: location.lat(),
+      longitude: location.lng(),
+      address: selectedAddress,
+      recenter: true,
+    });
+  };
+
+  addPhotos = async files => {
+    const remaining = MAX_PHOTOS - this.state.photos.length;
+    if (remaining <= 0) {
+      this.setSubmitError(`You can add up to ${MAX_PHOTOS} photos.`);
+      return;
+    }
+
+    const accepted = [];
+    for (const file of files.slice(0, remaining)) {
+      if (!file.type.startsWith('image/')) {
+        this.setSubmitError('Only photos can be added.');
+      } else if (file.size > MAX_PHOTO_BYTES) {
+        this.setSubmitError('Each photo must be under 20 MB.');
+      } else {
+        accepted.push({ file, previewUrl: URL.createObjectURL(file) });
+      }
+    }
+    if (accepted.length === 0) {
+      return;
+    }
+
+    this.setState(state => ({
+      photos: [...state.photos, ...accepted],
+      submitError: null,
+    }));
+
+    for (const photo of accepted) {
+      // eslint-disable-next-line no-await-in-loop
+      const { date, gps } = await this.readPhoto(photo.file);
+      if (!this.mounted) {
+        return;
+      }
+      if (date) {
+        this.setState(state => ({
+          dateDetected:
+            !state.dateDetected || date < state.dateDetected
+              ? date
+              : state.dateDetected,
+        }));
+      }
+      if (gps && !this.state.mapMarker) {
+        // eslint-disable-next-line no-await-in-loop
+        await this.setMapLocation({ ...gps, recenter: true });
+      }
+    }
+  };
+
+  removePhoto = index => {
+    this.setState(state => {
+      const photo = state.photos[index];
+      if (photo) {
+        URL.revokeObjectURL(photo.previewUrl);
+      }
+      return { photos: state.photos.filter((_, i) => i !== index) };
+    });
+  };
+
+  handleSubmit = async event => {
+    event.preventDefault();
+    const {
+      photos,
+      dateDetected,
+      houseNumber,
+      street,
+      borough,
+      FirstName,
+      LastName,
+      email,
+      Phone,
+      specificLocation,
+    } = this.state;
+
+    const missing = [];
+    if (photos.length === 0) missing.push('at least one photo');
+    if (!dateDetected) missing.push('the date detected');
+    if (!houseNumber || !street || !borough) {
+      missing.push('the pothole location');
+    }
+    if (!FirstName.trim()) missing.push('your first name');
+    if (!LastName.trim()) missing.push('your last name');
+    if (!email.trim()) missing.push('your email');
+    if (missing.length > 0) {
+      this.setSubmitError(`Please provide ${missing.join(', ')}.`);
+      return;
+    }
+    if (Phone && Phone.replace(/\D/g, '').length !== 10) {
+      this.setSubmitError(
+        'The phone number must contain 10 digits, or be left blank.',
+      );
+      return;
+    }
+
+    this.setState({
+      isSubmitting: true,
+      submitError: null,
+      submitNotice: null,
+    });
+
+    try {
+      const attachments = [];
+      for (const photo of photos) {
+        // Read the file into a new File before sending it: handing the
+        // network the input's File can produce an empty body on some Safari
+        // versions (the same reason Home's inMemoryAttachment exists).
+        // eslint-disable-next-line no-await-in-loop
+        const buffer = await photo.file.arrayBuffer();
+        const copy = new File([buffer], photo.file.name, {
+          type: photo.file.type,
+        });
+        const formData = new FormData();
+        formData.append('attachmentData', copy);
+        // eslint-disable-next-line no-await-in-loop
+        const { data } = await axios.post('/api/uploadAttachment', formData);
+        attachments.push({
+          id: data.id,
+          name: photo.file.name,
+          type: photo.file.type,
+        });
+      }
+
+      const { data } = await axios.post('/api/potholes/jobs', {
+        FirstName,
+        LastName,
+        email,
+        phone: Phone,
+        dateDetected,
+        houseNumber,
+        street,
+        borough,
+        specificLocation,
+        attachments,
+      });
+
+      photos.forEach(photo => URL.revokeObjectURL(photo.previewUrl));
+      this.locationRequestId += 1;
+      this.setState(
+        {
+          photos: [],
+          dateDetected: '',
+          houseNumber: '',
+          street: '',
+          borough: '',
+          specificLocation: '',
+          mapMarker: null,
+          locationAddress: '',
+          locationError: null,
+          isLocating: false,
+          isSubmitting: false,
+        },
+        () => this.addJob(data.job, data.jobId),
+      );
+    } catch (error) {
+      if (error.response?.status === 409 && error.response.data?.jobId) {
+        this.setState({ isSubmitting: false }, () =>
+          this.addJob(error.response.data.job, error.response.data.jobId),
+        );
+        return;
+      }
+      if (error.response?.status === 401) {
+        this.setState({
+          isSubmitting: false,
+          loggedIn: false,
+          sessionUserId: null,
+        });
+        return;
+      }
+      this.setState({ isSubmitting: false, submitError: errorMessage(error) });
+    }
+  };
+
+  // eslint-disable-next-line class-methods-use-this -- renders module data
+  renderJob = job => {
+    const active = isActive(job);
+    const { status } = job;
+    const address = [job.houseNumber, job.street].filter(Boolean).join(' ');
+    const borough = BOROUGH_NAMES[job.borough];
+    let className = s.job;
+    if (status === 'done') {
+      className = `${s.job} ${s['job-done']}`;
+    } else if (
+      status === 'ready_to_submit' ||
+      status === 'captcha_required' ||
+      status === 'submitted_unknown'
+    ) {
+      className = `${s.job} ${s['job-warning']}`;
+    } else if (
+      status === 'error' ||
+      status === 'form_rejected' ||
+      status === 'expired' ||
+      status === 'interrupted'
+    ) {
+      className = `${s.job} ${s['job-error']}`;
+    }
+
+    return (
+      <div key={job.id} className={className}>
+        <h3>
+          {active && <span className={s.spinner} />}
+          {stepLabel(job)}
+        </h3>
+        {(job.dateDetected || address) && (
+          <p className={s['job-summary']}>
+            {job.dateDetected && <>Date detected: {job.dateDetected}</>}
+            {job.dateDetected && address && ' · '}
+            {address}
+            {address && borough ? `, ${borough}` : ''}
+          </p>
+        )}
+        {job.specificLocation && (
+          <p className={s['job-summary']}>
+            Specific location: {job.specificLocation}
+          </p>
+        )}
+        {active && job.queuePosition ? (
+          <p>Queue position: {job.queuePosition}</p>
+        ) : null}
+        {status === 'ready_to_submit' && (
+          <p>
+            We filled the DOT form but did not file it. This deployment is in
+            test mode, so no pothole report was created.
+          </p>
+        )}
+        {status === 'done' && (
+          <>
+            <p>Report filed with NYC DOT.</p>
+            {job.defectId && (
+              <p>
+                Defect ID: <strong>{job.defectId}</strong>
+              </p>
+            )}
+            <p>
+              <a
+                href={job.checkStatusUrl || CHECK_STATUS_URL}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Check the repair status
+              </a>
+            </p>
+            {job.photoAttached === true && (
+              <p>Your photos were uploaded to DOT&apos;s attachment page.</p>
+            )}
+            {job.photoAttached === false && (
+              <p>Your photos were not attached to the report.</p>
+            )}
+            {job.photoAttached !== true && job.photoAttached !== false && (
+              <p>We couldn&apos;t confirm whether your photos were attached.</p>
+            )}
+          </>
+        )}
+        {status === 'submitted_unknown' && (
+          <p>
+            We may have filed the report, but could not capture a defect ID.
+            Check with DOT before submitting again.
+          </p>
+        )}
+        {status === 'captcha_required' && (
+          <p>
+            DOT&apos;s captcha rejected the automated browser. Please try again
+            later.
+          </p>
+        )}
+        {status === 'interrupted' && (
+          <p>
+            {job.possiblyFiled
+              ? 'The server restarted during or after the final submit. Check with DOT before submitting again.'
+              : 'The server restarted before this report finished. Please try again.'}
+          </p>
+        )}
+        {job.error && status !== 'done' && status !== 'interrupted' && (
+          <p className={s.error}>{job.error}</p>
+        )}
+        {status !== 'queued' && (
+          <p>
+            <a
+              href={`/api/potholes/jobs/${job.id}/screenshot`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              View the last DOT page
+            </a>
+          </p>
+        )}
+      </div>
+    );
+  };
+
+  renderLogin = () => (
+    <section className={s.card}>
+      <h2>Log in to report a pothole</h2>
+      <p className={s.hint}>
+        Pothole reports are filed with NYC DOT using the contact details on your
+        account.
+      </p>
+      <form onSubmit={this.handleLogIn}>
+        <div className={s.field}>
+          <label htmlFor="potholes-email">
+            Email
+            <input
+              id="potholes-email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              value={this.state.email}
+              onChange={this.handleChange}
+              required
+            />
+          </label>
+        </div>
+        <div className={s.field}>
+          <label htmlFor="potholes-password">
+            Password
+            <input
+              id="potholes-password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              value={this.state.password}
+              onChange={this.handleChange}
+              required
+            />
+          </label>
+        </div>
+        <button
+          className={s['login-button']}
+          type="submit"
+          disabled={this.state.isLoggingIn}
+        >
+          {this.state.isLoggingIn ? 'Logging in…' : 'Log in'}
+        </button>
+        {this.state.loginError && (
+          <p className={s.error} role="alert">
+            {this.state.loginError}
+          </p>
+        )}
+      </form>
+      <p className={s['login-links']}>
+        New to Reported?{' '}
+        <a href="/">
+          Create an account or reset your password on the home page.
+        </a>
+      </p>
+    </section>
+  );
+
+  renderForm = () => {
+    const {
+      photos,
+      dateDetected,
+      specificLocation,
+      FirstName,
+      LastName,
+      email,
+      Phone,
+      mapCenter,
+      mapMarker,
+      locationAddress,
+      locationError,
+      isLocating,
+      isSubmitting,
+      submitError,
+      submitNotice,
+    } = this.state;
+
+    return (
+      <form onSubmit={this.handleSubmit}>
+        <fieldset className={s.section}>
+          <legend>Photo</legend>
+          <div className={s.field}>
+            <label htmlFor="potholes-photos">
+              Pothole photo
+              <input
+                id="potholes-photos"
+                className={s['photo-input']}
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={this.handlePhotoInput}
+                disabled={photos.length >= MAX_PHOTOS || isSubmitting}
+              />
+            </label>
+            <span className={s.hint}>
+              Add 1–3 photos. The date comes from the photo&apos;s EXIF data
+              when it has any, and so does the location if you haven&apos;t
+              picked one on the map yet. Each photo can be up to 20 MB.
+            </span>
+          </div>
+          {photos.length > 0 && (
+            <ul className={s['photo-grid']}>
+              {photos.map((photo, index) => (
+                <li key={photo.previewUrl} className={s.photo}>
+                  <img src={photo.previewUrl} alt="Selected pothole" />
+                  <button
+                    type="button"
+                    onClick={() => this.removePhoto(index)}
+                    aria-label="Remove photo"
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </fieldset>
+
+        <fieldset className={s.section}>
+          <legend>Where and when</legend>
+          <div className={s.field}>
+            <label htmlFor="potholes-date">
+              Date detected
+              <input
+                id="potholes-date"
+                type="date"
+                name="dateDetected"
+                max={todayString()}
+                value={dateDetected}
+                onChange={this.handleChange}
+                required
+              />
+            </label>
+          </div>
+          <div className={s.field}>
+            <span className={s['field-label']}>Pothole location</span>
+            <div className={s.map}>
+              <PotholesMap
+                center={mapCenter}
+                marker={mapMarker}
+                onMapClick={this.handleMapClick}
+                onMarkerMoved={this.handleMapMarkerMoved}
+                onAutocompleteMounted={this.handleAutocompleteMounted}
+                onPlacesChanged={this.handlePlacesChanged}
+              />
+            </div>
+            <span className={s.hint}>
+              Search for an address or click the map to place the pin. The
+              city&apos;s address directory fills in the house number, street,
+              and borough DOT needs.
+            </span>
+          </div>
+          {isLocating && <p className={s.hint}>Finding the address…</p>}
+          {!isLocating && locationAddress && (
+            <p className={s['location-summary']}>
+              DOT location: <strong>{locationAddress}</strong>
+            </p>
+          )}
+          {!isLocating && locationError && (
+            <p className={s.error} role="alert">
+              {locationError}
+            </p>
+          )}
+          <div className={s.field}>
+            <label htmlFor="potholes-specific-location">
+              Specific location (optional)
+              <input
+                id="potholes-specific-location"
+                name="specificLocation"
+                type="text"
+                maxLength={50}
+                placeholder="Opposite 55 Water Street"
+                value={specificLocation}
+                onChange={this.handleChange}
+              />
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset className={s.section}>
+          <legend>Your contact details</legend>
+          <div className={s['field-row']}>
+            <div className={s.field}>
+              <label htmlFor="potholes-first-name">
+                First name
+                <input
+                  id="potholes-first-name"
+                  name="FirstName"
+                  type="text"
+                  autoComplete="given-name"
+                  value={FirstName}
+                  onChange={this.handleChange}
+                  required
+                />
+              </label>
+            </div>
+            <div className={s.field}>
+              <label htmlFor="potholes-last-name">
+                Last name
+                <input
+                  id="potholes-last-name"
+                  name="LastName"
+                  type="text"
+                  autoComplete="family-name"
+                  value={LastName}
+                  onChange={this.handleChange}
+                  required
+                />
+              </label>
+            </div>
+          </div>
+          <div className={s['field-row']}>
+            <div className={s.field}>
+              <label htmlFor="potholes-contact-email">
+                Email
+                <input
+                  id="potholes-contact-email"
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={this.handleChange}
+                  required
+                />
+              </label>
+            </div>
+            <div className={s.field}>
+              <label htmlFor="potholes-phone">
+                Phone (optional)
+                <input
+                  id="potholes-phone"
+                  name="Phone"
+                  type="tel"
+                  autoComplete="tel"
+                  value={Phone}
+                  onChange={this.handleChange}
+                />
+              </label>
+            </div>
+          </div>
+        </fieldset>
+
+        <div className={s.actions}>
+          <button className={s.submit} type="submit" disabled={isSubmitting}>
+            {isSubmitting ? 'Submitting…' : 'Submit pothole report'}
+          </button>
+          {submitNotice && <span className={s.notice}>{submitNotice}</span>}
+        </div>
+        {submitError && (
+          <p className={s.error} role="alert">
+            {submitError}
+          </p>
+        )}
+      </form>
+    );
+  };
+
+  render() {
+    const { loggedIn, jobs } = this.state;
+    const activeJobs = jobs.filter(isActive);
+
+    return (
+      <div className={s.root}>
+        <header className={s.intro}>
+          <h1>Report a pothole</h1>
+          <p>
+            We fill the NYC DOT pothole form for you and return the defect ID.
+            Your report is filed with DOT; nothing is saved to Reported.
+          </p>
+        </header>
+
+        {!loggedIn ? (
+          this.renderLogin()
+        ) : (
+          <>
+            {jobs.length > 0 && (
+              <section className={s.card}>
+                <h2>Your pothole reports</h2>
+                <div className={s['job-list']}>
+                  {jobs.map(job => this.renderJob(job))}
+                </div>
+              </section>
+            )}
+            <section className={s.card}>
+              <h2>New pothole report</h2>
+              {activeJobs.length > 0 && (
+                <p className={s.hint}>
+                  A report is already in progress. Submitting another will
+                  resume it until it finishes.
+                </p>
+              )}
+              {this.renderForm()}
+            </section>
+          </>
+        )}
+        <CommitFooter commitHash={this.props.commitHash} />
+      </div>
+    );
+  }
+}
+
+export default withStyles(s)(Potholes);

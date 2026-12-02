@@ -4497,6 +4497,20 @@ class Home extends React.Component {
                               }}
                               onDragEnd={() => {
                                 this.isDragging = false;
+                                // `onCenterChanged` skips the NYC-boundary
+                                // check while dragging, and geosearch is
+                                // debounced. Settle the place once the drag is
+                                // over: one boundary check and one address.
+                                const latitude = this.mapRef.getCenter().lat();
+                                const longitude = this.mapRef.getCenter().lng();
+                                this.setCoords(
+                                  {
+                                    latitude,
+                                    longitude,
+                                    addressProvenance: '(manually set)',
+                                  },
+                                  { fromMap: true },
+                                );
                               }}
                               onAutocompleteMounted={
                                 this.handleAutocompleteMounted
@@ -4727,41 +4741,82 @@ Home.defaultProps = {
   initialState: null,
 };
 
-const MyMapComponentPure = props => {
-  const {
-    position,
-    onRef,
-    onCenterChanged,
-    onDragStart,
-    onDragEnd,
-    onAutocompleteMounted,
-    onSearchInputMounted,
-    onPlacesChanged,
-  } = props;
+export class MyMapComponentPure extends React.Component {
+  constructor(props) {
+    super(props);
+    const { position } = props;
+    this.state = {
+      dragging: false,
+      center: { lat: position.lat, lng: position.lng },
+    };
+  }
 
-  return (
-    <GoogleMap
-      defaultZoom={16}
-      center={position}
-      ref={onRef}
-      onCenterChanged={onCenterChanged}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      options={{
-        mapTypeControl: false,
-        zoomControl: true,
-        gestureHandling: 'greedy',
-      }}
-    >
-      <Marker position={position} />
-      <NycAddressAutocomplete
-        onAutocompleteMounted={onAutocompleteMounted}
-        onSearchInputMounted={onSearchInputMounted}
-        onPlacesChanged={onPlacesChanged}
-      />
-    </GoogleMap>
-  );
-};
+  // `react-google-maps` calls `map.setCenter()` whenever the `center` prop is
+  // a different object, and calling it during a drag cancels the drag: the map
+  // moves a little, snaps back, and the user has to start again. Home updates
+  // `position` on every `center_changed`, so hold `center` still while the user
+  // drags; the marker still follows `position`. After the drag, take the
+  // position again so a new place can move the map.
+  static getDerivedStateFromProps({ position }, state) {
+    if (state.dragging) {
+      return null;
+    }
+
+    const { center } = state;
+    if (center && center.lat === position.lat && center.lng === position.lng) {
+      return null;
+    }
+
+    return { center: { lat: position.lat, lng: position.lng } };
+  }
+
+  handleDragStart = () => {
+    // Run the caller's handler first: it marks the drag in Home, which the
+    // final center change needs.
+    this.props.onDragStart();
+    this.setState({ dragging: true });
+  };
+
+  handleDragEnd = () => {
+    // The caller stores the final center before the held center is released.
+    this.props.onDragEnd();
+    this.setState({ dragging: false });
+  };
+
+  render() {
+    const {
+      position,
+      onRef,
+      onCenterChanged,
+      onAutocompleteMounted,
+      onSearchInputMounted,
+      onPlacesChanged,
+    } = this.props;
+
+    return (
+      <GoogleMap
+        defaultZoom={16}
+        center={this.state.center}
+        ref={onRef}
+        onCenterChanged={onCenterChanged}
+        onDragStart={this.handleDragStart}
+        onDragEnd={this.handleDragEnd}
+        options={{
+          mapTypeControl: false,
+          zoomControl: true,
+          gestureHandling: 'greedy',
+        }}
+      >
+        <Marker position={position} />
+        <NycAddressAutocomplete
+          onAutocompleteMounted={onAutocompleteMounted}
+          onSearchInputMounted={onSearchInputMounted}
+          onPlacesChanged={onPlacesChanged}
+        />
+      </GoogleMap>
+    );
+  }
+}
 
 MyMapComponentPure.propTypes = {
   position: PropTypes.shape({

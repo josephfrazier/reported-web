@@ -571,7 +571,7 @@ class Potholes extends React.Component {
           withId,
           ...state.jobs.filter(existing => existing.id !== withId.id),
         ].sort(sortJobs),
-        submitNotice: 'Report queued. You can watch its progress below.',
+        submitNotice: 'Report queued. You can watch its progress above.',
       }),
       () => {
         this.persistJobs();
@@ -605,10 +605,28 @@ class Potholes extends React.Component {
   };
 
   handlePhotoInput = async event => {
-    const input = event.target;
-    const files = Array.from(input.files || []);
-    input.value = '';
+    const files = Array.from(event.target.files || []);
     await this.addPhotos(files);
+  };
+
+  handlePhotoInputRef = input => {
+    this.photoInput = input;
+  };
+
+  // The native file input names its own `files`, not the photos state. Set
+  // both from the same list so the input's label and the thumbnails agree.
+  syncPhotoInput = () => {
+    const input = this.photoInput;
+    if (!input || typeof DataTransfer === 'undefined') {
+      return;
+    }
+    try {
+      const transfer = new DataTransfer();
+      this.state.photos.forEach(photo => transfer.items.add(photo.file));
+      input.files = transfer.files;
+    } catch (error) {
+      console.error(error);
+    }
   };
 
   // eslint-disable-next-line class-methods-use-this -- reads the file only
@@ -765,10 +783,13 @@ class Potholes extends React.Component {
       return;
     }
 
-    this.setState(state => ({
-      photos: [...state.photos, ...accepted],
-      submitError: null,
-    }));
+    this.setState(
+      state => ({
+        photos: [...state.photos, ...accepted],
+        submitError: null,
+      }),
+      () => this.syncPhotoInput(),
+    );
 
     for (const photo of accepted) {
       // eslint-disable-next-line no-await-in-loop
@@ -792,13 +813,16 @@ class Potholes extends React.Component {
   };
 
   removePhoto = index => {
-    this.setState(state => {
-      const photo = state.photos[index];
-      if (photo) {
-        URL.revokeObjectURL(photo.previewUrl);
-      }
-      return { photos: state.photos.filter((_, i) => i !== index) };
-    });
+    this.setState(
+      state => {
+        const photo = state.photos[index];
+        if (photo) {
+          URL.revokeObjectURL(photo.previewUrl);
+        }
+        return { photos: state.photos.filter((_, i) => i !== index) };
+      },
+      () => this.syncPhotoInput(),
+    );
   };
 
   handleSubmit = async event => {
@@ -900,7 +924,10 @@ class Potholes extends React.Component {
           isLocating: false,
           isSubmitting: false,
         },
-        () => this.addJob(data.job, data.jobId),
+        () => {
+          this.syncPhotoInput();
+          this.addJob(data.job, data.jobId);
+        },
       );
     } catch (error) {
       if (error.response?.status === 409 && error.response.data?.jobId) {
@@ -1134,6 +1161,7 @@ class Potholes extends React.Component {
                 type="file"
                 accept="image/*"
                 multiple
+                ref={this.handlePhotoInputRef}
                 onChange={this.handlePhotoInput}
                 disabled={photos.length >= MAX_PHOTOS || isSubmitting}
               />

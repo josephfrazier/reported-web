@@ -23,6 +23,9 @@ import s from './Potholes.css';
 const MAX_PHOTOS = 3;
 const MAX_PHOTO_BYTES = 20 * 1000 * 1000;
 const POLL_INTERVAL_MS = 4000;
+// The queue deletes a terminal job, and with it its last screenshot, after
+// `DEFAULT_JOB_TTL_MS` in src/potholes/jobQueue.js.
+const SCREENSHOT_TTL_MS = 15 * 60 * 1000;
 const STORAGE_KEY = 'reportedWebPotholesJobs';
 const CHECK_STATUS_URL =
   'https://a841-dotvweb01.nyc.gov/Potholeform/ViewController/CheckStatus.aspx';
@@ -40,6 +43,14 @@ const TERMINAL_STATUSES = new Set([
 
 const isTerminal = job => TERMINAL_STATUSES.has(job.status);
 const isActive = job => !isTerminal(job);
+
+// A link to the screenshot endpoint 404s once the queue has dropped the job
+// (a restart, or more than 15 minutes after it finished). Only offer the link
+// while the screenshot should still be there.
+const hasScreenshot = job =>
+  Boolean(job.screenshotAt) &&
+  job.status !== 'interrupted' &&
+  !(job.finishedAt && Date.now() - Number(job.finishedAt) > SCREENSHOT_TTL_MS);
 
 // From `submitting` onward the final DOT submit may already have been
 // clicked, so a job lost to a server restart must not invite a blind retry.
@@ -104,6 +115,7 @@ const storedJobFields = ({
   createdAt,
   updatedAt,
   finishedAt,
+  screenshotAt,
   defectId,
   checkStatusUrl,
   photoAttached,
@@ -122,6 +134,7 @@ const storedJobFields = ({
   createdAt,
   updatedAt,
   finishedAt,
+  screenshotAt,
   defectId,
   checkStatusUrl,
   photoAttached,
@@ -1100,7 +1113,7 @@ class Potholes extends React.Component {
         {job.error && status !== 'done' && status !== 'interrupted' && (
           <p className={s.error}>{job.error}</p>
         )}
-        {status !== 'queued' && (
+        {hasScreenshot(job) && (
           <p>
             <a
               href={`/api/potholes/jobs/${job.id}/screenshot`}

@@ -17,6 +17,8 @@ const RECAPTCHA_SITEKEY = '6LfigQYkAAAAAIecWPOQ472s4-i8A5QJ0c0AZ1vu';
 
 const PAGE_TIMEOUT_MS = 30_000;
 const JOB_TIMEOUT_MS = 5 * 60 * 1000;
+// Page 1 is safe to retry: no complaint exists yet. A configured solver
+// runs first, because the headless shell's own token does not pass DOT.
 const MAX_PAGE_1_ATTEMPTS = 3;
 const MAX_SPECIFIC_LOCATION_LENGTH = 50;
 
@@ -103,7 +105,8 @@ export async function waitForCaptchaToken(page, timeout = PAGE_TIMEOUT_MS) {
 /**
  * Refresh the v3 token immediately before submitting. The token generated on
  * page load is single-use and ages out; DOT rejects it by the time the form is
- * filled. Full Chrome (not the headless shell) produces a token DOT accepts.
+ * filled. DOT may also reject the token from the headless shell, so the driver
+ * uses the solver first when one is configured.
  */
 export async function refreshCaptchaToken(page) {
   const length = await page.evaluate(
@@ -404,9 +407,9 @@ const uploadAttachments = async (
 
 const launchOptions = {
   headless: true,
-  // The headless shell's reCAPTCHA v3 token is rejected by DOT; the full
-  // Chrome for Testing build (new headless) is required.
-  channel: 'chromium',
+  // The headless shell's own reCAPTCHA v3 token is rejected by DOT, so page 1
+  // uses the 2Captcha solver first when a key is set. The shell keeps the
+  // Heroku slug smaller than the full Chrome for Testing build.
   args: [
     '--disable-blink-features=AutomationControlled',
     '--disable-gpu',
@@ -496,9 +499,9 @@ export default async function submitPothole({
     let lastError = null;
     let lastStatus = null;
 
-    const maxPage1Attempts = MAX_PAGE_1_ATTEMPTS + (solver ? 1 : 0);
+    const maxPage1Attempts = solver ? 1 : MAX_PAGE_1_ATTEMPTS;
     for (let attempt = 1; attempt <= maxPage1Attempts; attempt += 1) {
-      const useSolver = Boolean(solver) && attempt > MAX_PAGE_1_ATTEMPTS;
+      const useSolver = Boolean(solver);
       onStep('loading_form');
       // eslint-disable-next-line no-await-in-loop
       await page.goto(START_URL, {

@@ -3,12 +3,11 @@
 /**
  * Verify the Playwright Chromium build in this deployment can launch.
  *
- * Runs after `npx playwright install chromium` during a Heroku build, and can
- * be run on a dyno with:
+ * Runs after `npx playwright install chromium --only-shell` during a Heroku
+ * build, and can be run on a dyno with:
  *   heroku run node tools/potholes-browser-smoke.js -a <app>
  *
- * It launches the full Chrome for Testing build (not the headless shell,
- * whose reCAPTCHA v3 token DOT rejects) and opens about:blank.
+ * It launches the headless shell that the driver uses and opens about:blank.
  */
 
 const fs = require('fs');
@@ -67,10 +66,6 @@ const main = async () => {
     ).toFixed(0)}`,
   );
 
-  const executablePath = chromium.executablePath();
-  console.info('chromium.executablePath():', executablePath);
-  console.info('executable exists:', fs.existsSync(executablePath));
-
   const browsersPath =
     process.env.PLAYWRIGHT_BROWSERS_PATH &&
     process.env.PLAYWRIGHT_BROWSERS_PATH !== '0'
@@ -88,7 +83,6 @@ const main = async () => {
 
   const browser = await chromium.launch({
     headless: true,
-    channel: 'chromium',
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
   });
   try {

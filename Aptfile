@@ -1,4 +1,4 @@
-# Shared libraries for Playwright's full Chromium on Heroku-26 (Ubuntu 26.04).
+# Shared libraries for Playwright's Chromium headless shell on Heroku-26 (Ubuntu 26.04).
 # From Playwright 1.65's ubuntu26.04 chromium dependency list; the fonts are
 # from its tools list. Keep this in sync with the Playwright version.
 libasound2t64

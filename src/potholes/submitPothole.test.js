@@ -240,7 +240,7 @@ describe('submitPothole', () => {
     expect(page.state.clicked).not.toContain('#btSubmit');
   });
 
-  test('falls back to 2Captcha after the browser attempts are rejected', async () => {
+  test('uses 2Captcha for page 1 when it is configured', async () => {
     const page = makePage({
       reachesLocation: false,
       bodyText: 'Invalid reCAPTCHA verification response. Please try again.',
@@ -258,10 +258,10 @@ describe('submitPothole', () => {
       sitekey: expect.any(String),
       pageUrl: expect.any(String),
     });
-    expect(page.state.gotos).toBe(4);
+    expect(page.state.gotos).toBe(1);
     expect(
       page.state.clicked.filter(selector => selector === '#bSubmit'),
-    ).toHaveLength(4);
+    ).toHaveLength(1);
     expect(result.status).toBe('captcha_required');
   });
 

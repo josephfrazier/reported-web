@@ -1233,7 +1233,14 @@ class Potholes extends React.Component {
             <ul className={s['photo-grid']}>
               {photos.map((photo, index) => (
                 <li key={photo.previewUrl} className={s.photo}>
-                  <img src={photo.previewUrl} alt="Selected pothole" />
+                  <a
+                    href={photo.previewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open the full photo"
+                  >
+                    <img src={photo.previewUrl} alt="Selected pothole" />
+                  </a>
                   <button
                     type="button"
                     onClick={() => this.removePhoto(index)}

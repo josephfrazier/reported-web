@@ -124,6 +124,13 @@
   background: #f4f4f4;
 }
 
+.photo a {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: zoom-in;
+}
+
 .photo img {
   width: 100%;
   height: 100%;

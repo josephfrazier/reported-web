@@ -154,15 +154,25 @@ const applyCaptchaToken = async (page, token) => {
     );
   }
   await page.evaluate(value => {
+    // The page writes its own reCAPTCHA token into these fields. Lock the
+    // value to the solver's token so form serialization cannot read the
+    // page's token.
+    const lockValue = field => {
+      Object.defineProperty(field, 'value', {
+        configurable: true,
+        get: () => value,
+        set: () => {},
+      });
+    };
     const hidden = document.getElementById('hdnGoogleRecaptcha');
     if (!hidden) {
       throw new Error('the captcha field is missing');
     }
-    hidden.value = value;
+    lockValue(hidden);
     for (const field of document.querySelectorAll(
       'textarea[name="g-recaptcha-response"], input[name="g-recaptcha-response"]',
     )) {
-      field.value = value;
+      lockValue(field);
     }
   }, token);
 };

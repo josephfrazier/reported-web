@@ -491,7 +491,10 @@ export default async function submitPothole({
         `AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`,
       locale: 'en-US',
       timezoneId: 'America/New_York',
-      viewport: { width: 1280, height: 1024 },
+      // The DOT form is a fixed-width table layout: page 2 measures 798x818.
+      // An 800x820 viewport makes the page fill the screenshot instead of
+      // leaving white space at 1280x1024.
+      viewport: { width: 800, height: 820 },
     });
     await context.addInitScript(`
       Object.defineProperty(navigator, 'webdriver', {get: () => undefined});

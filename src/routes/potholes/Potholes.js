@@ -998,6 +998,26 @@ class Potholes extends React.Component {
         {active && job.queuePosition ? (
           <p>Queue position: {job.queuePosition}</p>
         ) : null}
+        {job.defectId && status !== 'done' && (
+          <>
+            <p>Report filed with NYC DOT.</p>
+            <p>
+              Defect ID: <strong>{job.defectId}</strong>
+            </p>
+            <p>
+              <a
+                href={job.checkStatusUrl || CHECK_STATUS_URL}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Check the repair status
+              </a>
+            </p>
+            {job.step === 'uploading_photos' && (
+              <p>Your photos are still uploading.</p>
+            )}
+          </>
+        )}
         {active && job.screenshotAt && (
           <a
             href={`/api/potholes/jobs/${job.id}/screenshot`}

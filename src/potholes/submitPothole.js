@@ -762,7 +762,10 @@ export default async function submitPothole({
 
     let photoAttached = false;
     if (preparedAttachments.length > 0) {
-      onStep('uploading_photos');
+      onStep('uploading_photos', {
+        defectId,
+        checkStatusUrl: CHECK_STATUS_URL,
+      });
       photoAttached = await uploadAttachments(
         page,
         preparedAttachments,

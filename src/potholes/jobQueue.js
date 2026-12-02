@@ -100,12 +100,12 @@ export default function createJobQueue({
     error: job.error,
   });
 
-  const setStep = (job, step) => {
+  const setStep = (job, step, patch = {}) => {
     console.info({ jobId: job.id, step });
     if (TERMINAL_STATUSES.has(job.status)) {
       return;
     }
-    update(job, { status: 'running', step });
+    update(job, { status: 'running', step, ...patch });
   };
 
   const setScreenshot = (job, buffer) => {
@@ -173,7 +173,7 @@ export default function createJobQueue({
         jobId: job.id,
         fields: job.fields,
         attachments: job.attachments,
-        onStep: step => setStep(job, step),
+        onStep: (step, patch) => setStep(job, step, patch),
         onScreenshot: buffer => setScreenshot(job, buffer),
       });
       finish(

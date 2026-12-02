@@ -516,6 +516,37 @@ export default async function submitPothole({
     page = await context.newPage();
     page.setDefaultTimeout(PAGE_TIMEOUT_MS);
 
+    let solverToken = null;
+    // DOT's invalid-captcha response can reload page 1, so the field after the
+    // click belongs to the new page. Log the POST body to see what DOT
+    // received.
+    if (typeof page.on === 'function') {
+      page.on('request', request => {
+        if (
+          request.method() !== 'POST' ||
+          !request.url().includes('CreateComplaint')
+        ) {
+          return;
+        }
+        const raw = request.postData() || '';
+        const params = new URLSearchParams(raw);
+        const hidden = params.get('hdnGoogleRecaptcha') || '';
+        const response = params.get('g-recaptcha-response') || '';
+        console.info({
+          jobId,
+          postedCaptcha: {
+            hiddenLength: hidden.length,
+            responseLength: response.length,
+            hiddenMatchesSolver: solverToken ? hidden === solverToken : null,
+            responseMatchesSolver: solverToken
+              ? response === solverToken
+              : null,
+            rawHasSolverToken: solverToken ? raw.includes(solverToken) : null,
+          },
+        });
+      });
+    }
+
     let reachedLocation = false;
     let lastError = null;
     let lastStatus = null;
@@ -523,7 +554,7 @@ export default async function submitPothole({
     const maxPage1Attempts = solver ? MAX_SOLVER_ATTEMPTS : MAX_PAGE_1_ATTEMPTS;
     for (let attempt = 1; attempt <= maxPage1Attempts; attempt += 1) {
       const useSolver = Boolean(solver);
-      let solverToken = null;
+      solverToken = null;
       onStep('loading_form');
       // eslint-disable-next-line no-await-in-loop
       await page.goto(START_URL, {

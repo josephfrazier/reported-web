@@ -44,10 +44,9 @@
     "css-loader",
     "postcss-loader",
 
-    // Loaded with `require()` from `Home.test.js` and
-    // `SubmissionDetails.test.js`, which knip does not read them from.
+    // Loaded with `require()` from the tests, which knip does not read it
+    // from.
     "jest-mock-now",
-    "timezone-mock",
 
     // Jest's own package, pinned by jest itself. The resolver test reads the
     // copy this tree hoists to check the cache-clearing interface that

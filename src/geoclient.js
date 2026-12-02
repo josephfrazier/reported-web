@@ -119,6 +119,26 @@ export async function selectCanonicalFeature(
   );
 }
 
+// Pick the canonical feature and say whether the city's address directory
+// could not answer. That fallback is not an answer to keep, so the caller is
+// told not to store it, and the response says so to the page.
+async function canonicalFeatureFor(features, selectedAddress) {
+  let fellBackToTopResult = false;
+  const feature = await selectCanonicalFeature(
+    features,
+    async bbl => {
+      try {
+        return await getPadAddress(bbl);
+      } catch (error) {
+        fellBackToTopResult = true;
+        throw error;
+      }
+    },
+    selectedAddress,
+  );
+  return { feature, fellBackToTopResult };
+}
+
 async function fetchGeosearch({ lat, long, address }) {
   const { data } = await axios.get(GEOSEARCH_URL, {
     params: {
@@ -137,21 +157,8 @@ async function fetchGeosearch({ lat, long, address }) {
     };
   }
 
-  // The canonical feature can fall back to the top result when the city's
-  // address directory cannot answer. That fallback answers this request but is
-  // not an answer to keep, so the caller is told not to store it, and the
-  // response says so to the page.
-  let fellBackToTopResult = false;
-  const feature = await selectCanonicalFeature(
+  const { feature, fellBackToTopResult } = await canonicalFeatureFor(
     data.features,
-    async bbl => {
-      try {
-        return await getPadAddress(bbl);
-      } catch (error) {
-        fellBackToTopResult = true;
-        throw error;
-      }
-    },
     address,
   );
 

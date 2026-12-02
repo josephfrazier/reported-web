@@ -30,7 +30,8 @@ import { MAP } from 'react-google-maps/lib/constants';
 import App from '../../components/App.js';
 import plateReadRetry from '../../plateReadRetry.js';
 import { setBatchGroupingSender } from '../../batchGroupingEvents.js';
-import Home, { NycAddressAutocomplete } from './Home.js';
+import NycAddressAutocomplete from '../../components/NycAddressAutocomplete.js';
+import Home from './Home.js';
 import boroughBoundariesFeatureCollection from '../../boroughBoundaries.js';
 import {
   readCachedSubmissions,

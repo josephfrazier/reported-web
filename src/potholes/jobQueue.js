@@ -101,7 +101,7 @@ export default function createJobQueue({
   });
 
   const setStep = (job, step, patch = {}) => {
-    console.info({ jobId: job.id, step });
+    console.info({ feature: 'potholes', jobId: job.id, step });
     if (TERMINAL_STATUSES.has(job.status)) {
       return;
     }
@@ -128,7 +128,7 @@ export default function createJobQueue({
         attachmentIdsJson: JSON.stringify(job.attachments.map(({ id }) => id)),
       });
     } catch (error) {
-      console.error({ error });
+      console.error({ feature: 'potholes', error });
     }
   };
 
@@ -137,6 +137,7 @@ export default function createJobQueue({
       return;
     }
     console.info({
+      feature: 'potholes',
       jobId: job.id,
       status: result?.status,
       error: result?.error,
@@ -184,7 +185,7 @@ export default function createJobQueue({
         },
       );
     } catch (error) {
-      console.error({ error });
+      console.error({ feature: 'potholes', error });
       finish(job, {
         status: TERMINAL_STATUSES.has(error?.status) ? error.status : 'error',
         error: error?.message || 'The pothole report failed.',

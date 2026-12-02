@@ -30,7 +30,7 @@ const openDb = () => {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     }).catch(error => {
-      console.error(error);
+      console.error({ feature: 'potholes', error });
       return null;
     });
   }
@@ -150,7 +150,7 @@ export const makeThumbnail = file =>
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
         canvas.toBlob(finish, 'image/jpeg', THUMBNAIL_QUALITY);
       } catch (error) {
-        console.error(error);
+        console.error({ feature: 'potholes', error });
         finish(null);
       }
     };

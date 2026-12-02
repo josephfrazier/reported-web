@@ -339,7 +339,7 @@ const uploadAttachments = async (
         await fileInputs[index].setInputFiles(paths[index]);
         selectedFiles += 1;
       } catch (error) {
-        console.error({ jobId, error });
+        console.error({ feature: 'potholes', jobId, error });
       }
     }
   }
@@ -353,6 +353,7 @@ const uploadAttachments = async (
   if (recaptchaSitekey) {
     if (!solveAttachmentCaptcha) {
       console.info({
+        feature: 'potholes',
         jobId,
         recaptchaSitekey,
         attachmentError: 'No 2Captcha v2 solver configured.',
@@ -367,7 +368,7 @@ const uploadAttachments = async (
       });
       await applyRecaptchaV2Token(page, token);
     } catch (error) {
-      console.error({ jobId, error });
+      console.error({ feature: 'potholes', jobId, error });
       await screenshot();
       return false;
     }
@@ -403,7 +404,7 @@ const uploadAttachments = async (
       await submitButton.click();
     }
   } catch (error) {
-    console.error({ jobId, error });
+    console.error({ feature: 'potholes', jobId, error });
   }
   await uploadNavigation;
   await page.waitForTimeout(1000);
@@ -413,6 +414,7 @@ const uploadAttachments = async (
   const attachmentUrl = page.url();
   const attachmentText = await readBodyText(page);
   console.info({
+    feature: 'potholes',
     jobId,
     attachmentUrl,
     attachmentText: attachmentText.slice(0, 2000),
@@ -468,6 +470,7 @@ export default async function submitPothole({
       version: 'v2',
     });
   console.info({
+    feature: 'potholes',
     jobId,
     solverConfigured: Boolean(solver),
     recaptchaSitekey: RECAPTCHA_SITEKEY,
@@ -542,6 +545,7 @@ export default async function submitPothole({
         const hidden = params.get('hdnGoogleRecaptcha') || '';
         const response = params.get('g-recaptcha-response') || '';
         console.info({
+          feature: 'potholes',
           jobId,
           postedCaptcha: {
             hiddenLength: hidden.length,
@@ -587,11 +591,15 @@ export default async function submitPothole({
             pageUrl: START_URL,
           });
           solverToken = token;
-          console.info({ jobId, solverTokenLength: token?.length });
+          console.info({
+            feature: 'potholes',
+            jobId,
+            solverTokenLength: token?.length,
+          });
           // eslint-disable-next-line no-await-in-loop
           await applyCaptchaToken(page, token);
         } catch (error) {
-          console.error({ jobId, error });
+          console.error({ feature: 'potholes', jobId, error });
           lastError = error.message || '2Captcha could not solve the captcha.';
           lastStatus = 'error';
           break;
@@ -621,7 +629,7 @@ export default async function submitPothole({
             };
           }, solverToken)
           .catch(() => null);
-        console.info({ jobId, captchaBeforeClick });
+        console.info({ feature: 'potholes', jobId, captchaBeforeClick });
       }
       const navigation = page
         .waitForNavigation({
@@ -635,7 +643,7 @@ export default async function submitPothole({
         // eslint-disable-next-line no-await-in-loop
         await page.locator('#bSubmit').click({ timeout: 5000 });
       } catch (error) {
-        console.error({ jobId, error });
+        console.error({ feature: 'potholes', jobId, error });
       }
       // Wait for either the location page or DOT's captcha message; the
       // rejection can render without a navigation, and reading too early
@@ -669,7 +677,7 @@ export default async function submitPothole({
             };
           }, solverToken)
           .catch(() => null);
-        console.info({ jobId, captchaAfterClick });
+        console.info({ feature: 'potholes', jobId, captchaAfterClick });
       }
 
       // eslint-disable-next-line no-await-in-loop
@@ -735,7 +743,7 @@ export default async function submitPothole({
     } catch (error) {
       // The click may still have been accepted. Look for the confirmation
       // before treating it as a failure.
-      console.error({ jobId, error });
+      console.error({ feature: 'potholes', jobId, error });
     }
     await navigation;
     await page.waitForTimeout(1000);
@@ -773,7 +781,7 @@ export default async function submitPothole({
         jobId,
         attachmentSolver,
       ).catch(error => {
-        console.error({ jobId, error });
+        console.error({ feature: 'potholes', jobId, error });
         return false;
       });
       // The attachment step may have navigated to the mailform page; the
@@ -789,7 +797,7 @@ export default async function submitPothole({
       screenshot: resultScreenshot,
     };
   } catch (error) {
-    console.error({ jobId, error });
+    console.error({ feature: 'potholes', jobId, error });
     const errorScreenshot = await screenshot();
     if (timedOut && finalSubmitClicked) {
       throw driverError(

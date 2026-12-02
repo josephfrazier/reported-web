@@ -259,7 +259,7 @@ class JobPhotos extends React.Component {
       }
       this.setState({ photos });
     } catch (error) {
-      console.error(error);
+      console.error({ feature: 'potholes', error });
     }
   };
 
@@ -443,7 +443,7 @@ class Potholes extends React.Component {
         this.setState({ loggedIn: false, sessionUserId: null });
         return;
       }
-      console.error(error);
+      console.error({ feature: 'potholes', error });
     }
     this.setState({ jobs: mergeJobs(active, stored) }, () => {
       this.persistJobs();
@@ -492,7 +492,7 @@ class Potholes extends React.Component {
             if (error.response?.status === 401) {
               throw error;
             }
-            console.error(error);
+            console.error({ feature: 'potholes', error });
             return job;
           }
         }),
@@ -547,7 +547,7 @@ class Potholes extends React.Component {
       } catch (error) {
         // The exact files can exceed the storage quota. Keep the small
         // thumbnails so the job list still shows the photos.
-        console.error(error);
+        console.error({ feature: 'potholes', error });
         const successful = thumbnails.filter(Boolean);
         if (successful.length > 0) {
           await saveJobPhotos(userId, jobId, {
@@ -557,7 +557,7 @@ class Potholes extends React.Component {
         }
       }
     } catch (error) {
-      console.error(error);
+      console.error({ feature: 'potholes', error });
     }
   };
 
@@ -572,7 +572,7 @@ class Potholes extends React.Component {
       .filter(job => !isTerminal(job) || job.photoAttached === true)
       .map(job => job.id);
     deleteJobPhotosExcept(sessionUserId, keep).catch(error => {
-      console.error(error);
+      console.error({ feature: 'potholes', error });
     });
   };
 
@@ -643,7 +643,7 @@ class Potholes extends React.Component {
       this.state.photos.forEach(photo => transfer.items.add(photo.file));
       input.files = transfer.files;
     } catch (error) {
-      console.error(error);
+      console.error({ feature: 'potholes', error });
     }
   };
 
@@ -715,7 +715,7 @@ class Potholes extends React.Component {
       if (!this.mounted || requestId !== this.locationRequestId) {
         return;
       }
-      console.error(error);
+      console.error({ feature: 'potholes', error });
       this.setState({
         isLocating: false,
         locationError: 'Could not look up that location. Please try again.',

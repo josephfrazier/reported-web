@@ -48,6 +48,11 @@
     // from.
     "jest-mock-now",
 
+    // Read by `tools/potholes-browser-smoke.js` to find the browser
+    // executable. `playwright-core` is installed by `playwright` at the same
+    // version, so listing it separately could pull in a second copy.
+    "playwright-core",
+
     // Jest's own package, pinned by jest itself. The resolver test reads the
     // copy this tree hoists to check the cache-clearing interface that
     // `tools/lib/jestResolver.js` reaches for; declaring it here would let a

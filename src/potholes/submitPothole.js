@@ -20,6 +20,7 @@ const JOB_TIMEOUT_MS = 5 * 60 * 1000;
 // Page 1 is safe to retry: no complaint exists yet. A configured solver
 // runs first, because the headless shell's own token does not pass DOT.
 const MAX_PAGE_1_ATTEMPTS = 3;
+const MAX_SOLVER_ATTEMPTS = 3;
 const MAX_SPECIFIC_LOCATION_LENGTH = 50;
 
 const BOROUGH_NAMES = {
@@ -505,7 +506,7 @@ export default async function submitPothole({
     let lastError = null;
     let lastStatus = null;
 
-    const maxPage1Attempts = solver ? 1 : MAX_PAGE_1_ATTEMPTS;
+    const maxPage1Attempts = solver ? MAX_SOLVER_ATTEMPTS : MAX_PAGE_1_ATTEMPTS;
     for (let attempt = 1; attempt <= maxPage1Attempts; attempt += 1) {
       const useSolver = Boolean(solver);
       let solverToken = null;
@@ -610,6 +611,7 @@ export default async function submitPothole({
             return {
               hiddenLength: field?.value.length || 0,
               matchesSolverToken: field?.value === value,
+              onLocationPage: Boolean(document.getElementById('txHouseNumber')),
             };
           }, solverToken)
           .catch(() => null);

@@ -574,6 +574,11 @@ class Potholes extends React.Component {
         submitNotice: 'Report queued. You can watch its progress above.',
       }),
       () => {
+        // The job list sits above the form; bring the queued report into
+        // view without a manual scroll.
+        if (typeof window !== 'undefined') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
         this.persistJobs();
         this.startPolling();
       },

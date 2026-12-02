@@ -4741,7 +4741,7 @@ Home.defaultProps = {
   initialState: null,
 };
 
-export class MyMapComponentPure extends React.Component {
+export class MyMapComponentBase extends React.Component {
   constructor(props) {
     super(props);
     const { position } = props;
@@ -4818,7 +4818,7 @@ export class MyMapComponentPure extends React.Component {
   }
 }
 
-MyMapComponentPure.propTypes = {
+MyMapComponentBase.propTypes = {
   position: PropTypes.shape({
     lat: PropTypes.number.isRequired,
     lng: PropTypes.number.isRequired,
@@ -4855,6 +4855,6 @@ const MyMapComponent = compose(
   }),
   withScriptjs,
   withGoogleMap,
-)(MyMapComponentPure);
+)(MyMapComponentBase);
 
 export default withStyles(marx, homeStyles, toastifyStyles)(Home);

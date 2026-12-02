@@ -1,9 +1,9 @@
 import React from 'react';
 import { act } from 'react-dom/test-utils';
 import ShallowRenderer from 'react-test-renderer/shallow';
-import { MyMapComponentPure } from './Home.js';
+import { MyMapComponentBase } from './Home.js';
 
-describe('MyMapComponentPure', () => {
+describe('MyMapComponentBase', () => {
   const callbacks = {
     onRef: jest.fn(),
     onCenterChanged: jest.fn(),
@@ -18,7 +18,7 @@ describe('MyMapComponentPure', () => {
     const renderer = new ShallowRenderer();
     const render = position =>
       renderer.render(
-        <MyMapComponentPure {...callbacks} position={position} />,
+        <MyMapComponentBase {...callbacks} position={position} />,
       );
 
     act(() => {
@@ -58,7 +58,7 @@ describe('MyMapComponentPure', () => {
     const renderer = new ShallowRenderer();
     const render = position =>
       renderer.render(
-        <MyMapComponentPure {...callbacks} position={position} />,
+        <MyMapComponentBase {...callbacks} position={position} />,
       );
 
     act(() => {

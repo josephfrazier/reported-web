@@ -100,6 +100,7 @@ export default function createJobQueue({
   });
 
   const setStep = (job, step) => {
+    console.info({ jobId: job.id, step });
     if (TERMINAL_STATUSES.has(job.status)) {
       return;
     }
@@ -135,6 +136,12 @@ export default function createJobQueue({
     if (job.finalized) {
       return;
     }
+    console.info({
+      jobId: job.id,
+      status: result?.status,
+      error: result?.error,
+      photoAttached: result?.photoAttached,
+    });
     // eslint-disable-next-line no-param-reassign -- the job is the queue's record
     job.finalized = true;
     const status = result?.status || 'error';

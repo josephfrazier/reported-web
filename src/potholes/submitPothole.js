@@ -446,6 +446,12 @@ export default async function submitPothole({
     createTwoCaptchaSolver(process.env.TWO_CAPTCHA_API_KEY, {
       version: 'v2',
     });
+  console.info({
+    jobId,
+    solverConfigured: Boolean(solver),
+    recaptchaSitekey: RECAPTCHA_SITEKEY,
+    pageUrl: START_URL,
+  });
   let browser = null;
   let context = null;
   let page = null;
@@ -502,6 +508,7 @@ export default async function submitPothole({
     const maxPage1Attempts = solver ? 1 : MAX_PAGE_1_ATTEMPTS;
     for (let attempt = 1; attempt <= maxPage1Attempts; attempt += 1) {
       const useSolver = Boolean(solver);
+      let solverToken = null;
       onStep('loading_form');
       // eslint-disable-next-line no-await-in-loop
       await page.goto(START_URL, {
@@ -524,9 +531,12 @@ export default async function submitPothole({
             sitekey: RECAPTCHA_SITEKEY,
             pageUrl: START_URL,
           });
+          solverToken = token;
+          console.info({ jobId, solverTokenLength: token?.length });
           // eslint-disable-next-line no-await-in-loop
           await applyCaptchaToken(page, token);
         } catch (error) {
+          console.error({ jobId, error });
           lastError = error.message || '2Captcha could not solve the captcha.';
           lastStatus = 'error';
           break;
@@ -545,6 +555,19 @@ export default async function submitPothole({
       }
 
       onStep('advancing_to_location');
+      if (solverToken) {
+        // eslint-disable-next-line no-await-in-loop
+        const captchaBeforeClick = await page
+          .evaluate(value => {
+            const field = document.getElementById('hdnGoogleRecaptcha');
+            return {
+              hiddenLength: field?.value.length || 0,
+              matchesSolverToken: field?.value === value,
+            };
+          }, solverToken)
+          .catch(() => null);
+        console.info({ jobId, captchaBeforeClick });
+      }
       const navigation = page
         .waitForNavigation({
           waitUntil: 'domcontentloaded',
@@ -578,6 +601,20 @@ export default async function submitPothole({
       ]);
       // eslint-disable-next-line no-await-in-loop
       await page.waitForTimeout(1000);
+
+      if (solverToken) {
+        // eslint-disable-next-line no-await-in-loop
+        const captchaAfterClick = await page
+          .evaluate(value => {
+            const field = document.getElementById('hdnGoogleRecaptcha');
+            return {
+              hiddenLength: field?.value.length || 0,
+              matchesSolverToken: field?.value === value,
+            };
+          }, solverToken)
+          .catch(() => null);
+        console.info({ jobId, captchaAfterClick });
+      }
 
       // eslint-disable-next-line no-await-in-loop
       if ((await page.locator('#txHouseNumber').count()) > 0) {

@@ -195,15 +195,16 @@ const mergeJobs = (activeJobs, storedJobs) => {
   return [...merged.values()].sort(sortJobs);
 };
 
-// Thumbnails of the photos a finished job attached to DOT. The parent only
-// renders this when `photoAttached` is true, so a job whose photos never
-// reached DOT shows no images.
+// Thumbnails of the photos a finished job attached to DOT. Each thumbnail
+// links to the exact file when the store has it. The parent only renders this
+// when `photoAttached` is true, so a job whose photos never reached DOT shows
+// no images.
 class JobPhotos extends React.Component {
   constructor(props) {
     super(props);
     this.mounted = false;
     this.requestId = 0;
-    this.state = { urls: [] };
+    this.state = { photos: [] };
   }
 
   componentDidMount() {
@@ -225,33 +226,66 @@ class JobPhotos extends React.Component {
       return;
     }
     try {
-      const photos = await loadJobPhotos(userId, jobId);
+      const { thumbnails, files } = await loadJobPhotos(userId, jobId);
       if (!this.mounted || requestId !== this.requestId) {
         return;
       }
       this.releaseUrls();
-      this.setState({
-        urls: photos.map(photo => URL.createObjectURL(photo)),
-      });
+      const photos = [];
+      const count = Math.max(thumbnails.length, files.length);
+      for (let index = 0; index < count; index += 1) {
+        const file = files[index];
+        const thumbnail = thumbnails[index];
+        const image = thumbnail || file;
+        if (image) {
+          photos.push({
+            thumbnailUrl: URL.createObjectURL(image),
+            fileUrl: file ? URL.createObjectURL(file) : null,
+          });
+        }
+      }
+      this.setState({ photos });
     } catch (error) {
       console.error(error);
     }
   };
 
   releaseUrls = () => {
-    this.state.urls.forEach(url => URL.revokeObjectURL(url));
+    this.state.photos.forEach(({ thumbnailUrl, fileUrl }) => {
+      URL.revokeObjectURL(thumbnailUrl);
+      if (fileUrl) {
+        URL.revokeObjectURL(fileUrl);
+      }
+    });
   };
 
   render() {
-    const { urls } = this.state;
-    if (urls.length === 0) {
+    const { photos } = this.state;
+    if (photos.length === 0) {
       return null;
     }
     return (
       <ul className={s['job-photos']}>
-        {urls.map(url => (
-          <li key={url}>
-            <img src={url} alt="Pothole attached to the DOT report" />
+        {photos.map(({ thumbnailUrl, fileUrl }) => (
+          <li key={thumbnailUrl}>
+            {fileUrl ? (
+              <a
+                href={fileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open the full photo"
+              >
+                <img
+                  src={thumbnailUrl}
+                  alt="Pothole attached to the DOT report"
+                />
+              </a>
+            ) : (
+              <img
+                src={thumbnailUrl}
+                alt="Pothole attached to the DOT report"
+              />
+            )}
           </li>
         ))}
       </ul>
@@ -492,17 +526,21 @@ class Potholes extends React.Component {
   persistJobPhotos = async (userId, jobId, photos) => {
     const files = photos.map(photo => photo.file);
     try {
-      const thumbnails = (
-        await Promise.all(files.map(file => makeThumbnail(file)))
-      ).filter(Boolean);
+      const thumbnails = await Promise.all(
+        files.map(file => makeThumbnail(file)),
+      );
       try {
         await saveJobPhotos(userId, jobId, { files, thumbnails });
       } catch (error) {
         // The exact files can exceed the storage quota. Keep the small
         // thumbnails so the job list still shows the photos.
         console.error(error);
-        if (thumbnails.length > 0) {
-          await saveJobPhotos(userId, jobId, { files: [], thumbnails });
+        const successful = thumbnails.filter(Boolean);
+        if (successful.length > 0) {
+          await saveJobPhotos(userId, jobId, {
+            files: [],
+            thumbnails: successful,
+          });
         }
       }
     } catch (error) {

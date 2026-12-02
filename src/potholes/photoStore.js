@@ -72,23 +72,25 @@ export const saveJobPhotos = async (userId, jobId, { files, thumbnails }) => {
 
 export const loadJobPhotos = async (userId, jobId) => {
   if (!userId || !jobId) {
-    return [];
+    return { thumbnails: [], files: [] };
   }
   const db = await openDb();
   if (!db) {
-    return [];
+    return { thumbnails: [], files: [] };
   }
   const transaction = db.transaction(STORE_NAME, 'readonly');
   const record = await requestResult(
     transaction.objectStore(STORE_NAME).get(photoKey(userId, jobId)),
   );
   if (!record) {
-    return [];
+    return { thumbnails: [], files: [] };
   }
-  if (record.thumbnails?.length) {
-    return record.thumbnails;
-  }
-  return record.files || record.photos || [];
+  return {
+    thumbnails: record.thumbnails?.length
+      ? record.thumbnails
+      : record.photos || [],
+    files: record.files || [],
+  };
 };
 
 export const deleteJobPhotosExcept = async (userId, keepJobIds) => {

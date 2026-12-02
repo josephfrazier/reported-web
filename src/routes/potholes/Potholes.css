@@ -219,6 +219,11 @@
   list-style: none;
 }
 
+.job-photos a {
+  display: block;
+  cursor: zoom-in;
+}
+
 .job-photos img {
   display: block;
   width: 72px;

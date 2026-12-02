@@ -993,6 +993,25 @@ class Potholes extends React.Component {
         {active && job.queuePosition ? (
           <p>Queue position: {job.queuePosition}</p>
         ) : null}
+        {active && job.screenshotAt && (
+          <a
+            href={`/api/potholes/jobs/${job.id}/screenshot`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <img
+              className={s['job-screenshot']}
+              src={`/api/potholes/jobs/${job.id}/screenshot?v=${job.screenshotAt}`}
+              alt={`The DOT page at step ${stepLabel(job)}`}
+              onError={event => {
+                const link = event.currentTarget.parentElement;
+                if (link) {
+                  link.style.display = 'none';
+                }
+              }}
+            />
+          </a>
+        )}
         {status === 'ready_to_submit' && (
           <p>
             We filled the DOT form but did not file it. This deployment is in

@@ -211,6 +211,16 @@
   color: #1f6feb;
 }
 
+.job-screenshot {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  margin-top: 8px;
+  border: 1px solid #d8d8d8;
+  border-radius: 6px;
+  background: #fff;
+}
+
 .job-photos {
   display: flex;
   gap: 8px;

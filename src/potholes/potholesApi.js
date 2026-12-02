@@ -302,6 +302,7 @@ export default function installPotholesApi(
         notFound(res);
         return;
       }
+      res.set('Cache-Control', 'no-store');
       res.type('png').send(screenshot);
     } catch (error) {
       handlePromiseRejection(res)(error);

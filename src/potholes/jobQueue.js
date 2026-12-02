@@ -88,6 +88,7 @@ export default function createJobQueue({
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
     finishedAt: job.finishedAt,
+    screenshotAt: job.screenshotAt,
     defectId: job.defectId,
     checkStatusUrl: job.checkStatusUrl,
     photoAttached: job.photoAttached,
@@ -111,8 +112,7 @@ export default function createJobQueue({
     // The status endpoint serves this; keep one recent image per job and cap
     // what a single page can cost in memory.
     if (buffer && buffer.length <= 2 * 1024 * 1024) {
-      // eslint-disable-next-line no-param-reassign -- the job is the queue's record
-      job.screenshot = buffer;
+      Object.assign(job, { screenshot: buffer, screenshotAt: now() });
     }
   };
 

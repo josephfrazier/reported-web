@@ -490,12 +490,20 @@ class Potholes extends React.Component {
 
   // eslint-disable-next-line class-methods-use-this -- only module helpers
   persistJobPhotos = async (userId, jobId, photos) => {
+    const files = photos.map(photo => photo.file);
     try {
       const thumbnails = (
-        await Promise.all(photos.map(photo => makeThumbnail(photo.file)))
+        await Promise.all(files.map(file => makeThumbnail(file)))
       ).filter(Boolean);
-      if (thumbnails.length > 0) {
-        await saveJobPhotos(userId, jobId, thumbnails);
+      try {
+        await saveJobPhotos(userId, jobId, { files, thumbnails });
+      } catch (error) {
+        // The exact files can exceed the storage quota. Keep the small
+        // thumbnails so the job list still shows the photos.
+        console.error(error);
+        if (thumbnails.length > 0) {
+          await saveJobPhotos(userId, jobId, { files: [], thumbnails });
+        }
       }
     } catch (error) {
       console.error(error);

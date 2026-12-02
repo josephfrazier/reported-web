@@ -1,6 +1,7 @@
-// Thumbnails of the photos attached to a pothole report, kept in IndexedDB so
-// the job list can show them after a reload. The store is per user and per
-// job, and the page only shows them when the job says DOT accepted the photos.
+// The photos attached to a pothole report and their thumbnails, kept in
+// IndexedDB so the job list can show them after a reload. The store is per
+// user and per job, and the page only shows them when the job says DOT
+// accepted the photos.
 const DB_NAME = 'reportedWebPotholesPhotos';
 const DB_VERSION = 1;
 const STORE_NAME = 'photos';
@@ -49,8 +50,8 @@ const transactionDone = transaction =>
     transaction.addEventListener('abort', () => reject(transaction.error));
   });
 
-export const saveJobPhotos = async (userId, jobId, photos) => {
-  if (!userId || !jobId || photos.length === 0) {
+export const saveJobPhotos = async (userId, jobId, { files, thumbnails }) => {
+  if (!userId || !jobId || (files.length === 0 && thumbnails.length === 0)) {
     return;
   }
   const db = await openDb();
@@ -62,7 +63,8 @@ export const saveJobPhotos = async (userId, jobId, photos) => {
     key: photoKey(userId, jobId),
     userId,
     jobId,
-    photos,
+    files,
+    thumbnails,
     createdAt: Date.now(),
   });
   await transactionDone(transaction);
@@ -80,7 +82,13 @@ export const loadJobPhotos = async (userId, jobId) => {
   const record = await requestResult(
     transaction.objectStore(STORE_NAME).get(photoKey(userId, jobId)),
   );
-  return record?.photos || [];
+  if (!record) {
+    return [];
+  }
+  if (record.thumbnails?.length) {
+    return record.thumbnails;
+  }
+  return record.files || record.photos || [];
 };
 
 export const deleteJobPhotosExcept = async (userId, keepJobIds) => {
@@ -109,8 +117,8 @@ export const deleteJobPhotosExcept = async (userId, keepJobIds) => {
   await transactionDone(transaction);
 };
 
-// Draw the photo into a small canvas so IndexedDB holds a few kilobytes per
-// photo instead of the full file. Canvas output also drops the EXIF data.
+// Draw the photo into a small canvas for the job list. The store also keeps
+// the exact files. Canvas output also drops the EXIF data.
 export const makeThumbnail = file =>
   new Promise(resolve => {
     if (typeof document === 'undefined') {

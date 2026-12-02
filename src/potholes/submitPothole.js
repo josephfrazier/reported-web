@@ -409,11 +409,9 @@ const launchOptions = {
   channel: 'chromium',
   args: [
     '--disable-blink-features=AutomationControlled',
-    '--disable-features=IsolateOrigins,site-per-process',
     '--disable-gpu',
     '--disable-dev-shm-usage',
     '--no-sandbox',
-    '--disable-setuid-sandbox',
   ],
 };
 

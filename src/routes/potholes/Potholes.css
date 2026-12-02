@@ -211,6 +211,22 @@
   color: #1f6feb;
 }
 
+.job-photos {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.job-photos img {
+  display: block;
+  width: 72px;
+  height: 72px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
 .job-done {
   border-left-color: #1a7f37;
   background: #f2fbf5;

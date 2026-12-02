@@ -11,6 +11,12 @@ import {
 import potholeLocationFields, {
   BOROUGH_NAMES,
 } from '../../potholes/locationFields.js';
+import {
+  deleteJobPhotosExcept,
+  loadJobPhotos,
+  makeThumbnail,
+  saveJobPhotos,
+} from '../../potholes/photoStore.js';
 import PotholesMap from './PotholesMap.js';
 import s from './Potholes.css';
 
@@ -187,6 +193,79 @@ const mergeJobs = (activeJobs, storedJobs) => {
     merged.set(active.id, active);
   }
   return [...merged.values()].sort(sortJobs);
+};
+
+// Thumbnails of the photos a finished job attached to DOT. The parent only
+// renders this when `photoAttached` is true, so a job whose photos never
+// reached DOT shows no images.
+class JobPhotos extends React.Component {
+  constructor(props) {
+    super(props);
+    this.mounted = false;
+    this.requestId = 0;
+    this.state = { urls: [] };
+  }
+
+  componentDidMount() {
+    this.mounted = true;
+    this.load();
+  }
+
+  componentWillUnmount() {
+    this.mounted = false;
+    this.requestId += 1;
+    this.releaseUrls();
+  }
+
+  load = async () => {
+    const { userId, jobId } = this.props;
+    this.requestId += 1;
+    const { requestId } = this;
+    if (!userId || !jobId) {
+      return;
+    }
+    try {
+      const photos = await loadJobPhotos(userId, jobId);
+      if (!this.mounted || requestId !== this.requestId) {
+        return;
+      }
+      this.releaseUrls();
+      this.setState({
+        urls: photos.map(photo => URL.createObjectURL(photo)),
+      });
+    } catch (error) {
+      console.error(error);
+    }
+  };
+
+  releaseUrls = () => {
+    this.state.urls.forEach(url => URL.revokeObjectURL(url));
+  };
+
+  render() {
+    const { urls } = this.state;
+    if (urls.length === 0) {
+      return null;
+    }
+    return (
+      <ul className={s['job-photos']}>
+        {urls.map(url => (
+          <li key={url}>
+            <img src={url} alt="Pothole attached to the DOT report" />
+          </li>
+        ))}
+      </ul>
+    );
+  }
+}
+
+JobPhotos.propTypes = {
+  userId: PropTypes.string,
+  jobId: PropTypes.string.isRequired,
+};
+
+JobPhotos.defaultProps = {
+  userId: null,
 };
 
 class Potholes extends React.Component {
@@ -405,7 +484,37 @@ class Potholes extends React.Component {
     const { sessionUserId, jobs } = this.state;
     if (sessionUserId) {
       writeStoredJobs(sessionUserId, jobs);
+      this.pruneStoredPhotos();
     }
+  };
+
+  // eslint-disable-next-line class-methods-use-this -- only module helpers
+  persistJobPhotos = async (userId, jobId, photos) => {
+    try {
+      const thumbnails = (
+        await Promise.all(photos.map(photo => makeThumbnail(photo.file)))
+      ).filter(Boolean);
+      if (thumbnails.length > 0) {
+        await saveJobPhotos(userId, jobId, thumbnails);
+      }
+    } catch (error) {
+      console.error(error);
+    }
+  };
+
+  // Keep the photos for active jobs and for jobs whose photos reached DOT.
+  // A finished job that never attached them cannot show them later.
+  pruneStoredPhotos = () => {
+    const { sessionUserId, jobs } = this.state;
+    if (!sessionUserId) {
+      return;
+    }
+    const keep = jobs
+      .filter(job => !isTerminal(job) || job.photoAttached === true)
+      .map(job => job.id);
+    deleteJobPhotosExcept(sessionUserId, keep).catch(error => {
+      console.error(error);
+    });
   };
 
   addJob = (job, fallbackId) => {
@@ -722,6 +831,12 @@ class Potholes extends React.Component {
         attachments,
       });
 
+      const jobId = data.job?.id || data.jobId;
+      const { sessionUserId } = this.state;
+      if (jobId && sessionUserId) {
+        this.persistJobPhotos(sessionUserId, jobId, photos);
+      }
+
       photos.forEach(photo => URL.revokeObjectURL(photo.previewUrl));
       this.locationRequestId += 1;
       this.setState(
@@ -760,7 +875,6 @@ class Potholes extends React.Component {
     }
   };
 
-  // eslint-disable-next-line class-methods-use-this -- renders module data
   renderJob = job => {
     const active = isActive(job);
     const { status } = job;
@@ -830,7 +944,14 @@ class Potholes extends React.Component {
               </a>
             </p>
             {job.photoAttached === true && (
-              <p>Your photos were uploaded to DOT&apos;s attachment page.</p>
+              <>
+                <p>Your photos were uploaded to DOT&apos;s attachment page.</p>
+                <JobPhotos
+                  key={`${this.state.sessionUserId}:${job.id}`}
+                  userId={this.state.sessionUserId}
+                  jobId={job.id}
+                />
+              </>
             )}
             {job.photoAttached === false && (
               <p>Your photos were not attached to the report.</p>

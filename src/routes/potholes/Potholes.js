@@ -224,6 +224,7 @@ class Potholes extends React.Component {
 
       mapCenter: null,
       mapMarker: null,
+      mapTouched: false,
       locationAddress: '',
       locationError: null,
       isLocating: false,
@@ -238,6 +239,7 @@ class Potholes extends React.Component {
     this.pollTimer = null;
     this.pollBusy = false;
     this.autocomplete = null;
+    this.mapRef = null;
     this.locationRequestId = 0;
   }
 
@@ -473,29 +475,25 @@ class Potholes extends React.Component {
     };
   };
 
-  // The map is the only location input: a search result, a clicked pin, a
-  // dragged marker, or a photo's GPS all give coordinates. The reverse
-  // geosearch turns those into the city's official house number, street, and
-  // borough, which is what DOT's form needs.
-  setMapLocation = async ({
-    latitude,
-    longitude,
-    address,
-    recenter = false,
-  }) => {
+  // The map is the only location input: a search result, a clicked point, a
+  // map drag, or a photo's GPS all give coordinates. The reverse geosearch
+  // turns those into the city's official house number, street, and borough,
+  // which is what DOT's form needs.
+  setMapLocation = async ({ latitude, longitude, address }) => {
     const requestId = this.locationRequestId + 1;
     this.locationRequestId = requestId;
     const marker = { lat: latitude, lng: longitude };
-    this.setState(state => ({
+    this.setState({
       mapMarker: marker,
-      mapCenter: recenter ? marker : state.mapCenter,
+      mapCenter: marker,
+      mapTouched: true,
       isLocating: true,
       locationError: null,
       houseNumber: '',
       street: '',
       borough: '',
       locationAddress: '',
-    }));
+    });
 
     try {
       const { data } = await axios.post('/api/geosearch', {
@@ -534,12 +532,36 @@ class Potholes extends React.Component {
     }
   };
 
+  handleMapRef = mapRef => {
+    this.mapRef = mapRef;
+  };
+
+  // The pin sits at the map center. While the user drags, move the marker
+  // with the center; the map component holds its controlled center still so
+  // the drag keeps going.
+  handleMapCenterChanged = () => {
+    if (!this.mapRef) {
+      return;
+    }
+    const center = this.mapRef.getCenter();
+    this.setState({
+      mapMarker: { lat: center.lat(), lng: center.lng() },
+    });
+  };
+
   handleMapClick = ({ latitude, longitude }) => {
     this.setMapLocation({ latitude, longitude });
   };
 
-  handleMapMarkerMoved = ({ latitude, longitude }) => {
-    this.setMapLocation({ latitude, longitude });
+  handleMapDragEnd = () => {
+    if (!this.mapRef) {
+      return;
+    }
+    const center = this.mapRef.getCenter();
+    this.setMapLocation({
+      latitude: center.lat(),
+      longitude: center.lng(),
+    });
   };
 
   handleAutocompleteMounted = autocomplete => {
@@ -564,7 +586,6 @@ class Potholes extends React.Component {
       latitude: location.lat(),
       longitude: location.lng(),
       address: selectedAddress,
-      recenter: true,
     });
   };
 
@@ -608,9 +629,9 @@ class Potholes extends React.Component {
               : state.dateDetected,
         }));
       }
-      if (gps && !this.state.mapMarker) {
+      if (gps && !this.state.mapTouched) {
         // eslint-disable-next-line no-await-in-loop
-        await this.setMapLocation({ ...gps, recenter: true });
+        await this.setMapLocation({ ...gps });
       }
     }
   };
@@ -712,6 +733,7 @@ class Potholes extends React.Component {
           borough: '',
           specificLocation: '',
           mapMarker: null,
+          mapTouched: false,
           locationAddress: '',
           locationError: null,
           isLocating: false,
@@ -995,16 +1017,18 @@ class Potholes extends React.Component {
               <PotholesMap
                 center={mapCenter}
                 marker={mapMarker}
+                onRef={this.handleMapRef}
                 onMapClick={this.handleMapClick}
-                onMarkerMoved={this.handleMapMarkerMoved}
+                onCenterChanged={this.handleMapCenterChanged}
+                onDragEnd={this.handleMapDragEnd}
                 onAutocompleteMounted={this.handleAutocompleteMounted}
                 onPlacesChanged={this.handlePlacesChanged}
               />
             </div>
             <span className={s.hint}>
-              Search for an address or click the map to place the pin. The
-              city&apos;s address directory fills in the house number, street,
-              and borough DOT needs.
+              Search for an address, click the map, or drag the map to move the
+              pin. The city&apos;s address directory fills in the house number,
+              street, and borough DOT needs.
             </span>
           </div>
           {isLocating && <p className={s.hint}>Finding the address…</p>}

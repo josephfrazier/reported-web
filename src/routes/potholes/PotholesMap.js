@@ -20,42 +20,85 @@ const toLatLng = latLng => ({
   longitude: latLng.lng(),
 });
 
-const PotholesMapPure = ({
-  center,
-  marker,
-  onMapClick,
-  onMarkerMoved,
-  onAutocompleteMounted,
-  onPlacesChanged,
-}) => (
-  <GoogleMap
-    defaultZoom={16}
-    center={center || DEFAULT_CENTER}
-    onClick={event => onMapClick(toLatLng(event.latLng))}
-    options={{
-      mapTypeControl: false,
-      streetViewControl: false,
-      fullscreenControl: false,
-      zoomControl: true,
-      gestureHandling: 'greedy',
-    }}
-  >
-    {marker && (
-      <Marker
-        position={marker}
-        draggable
-        onDragEnd={event => onMarkerMoved(toLatLng(event.latLng))}
-      />
-    )}
-    <NycAddressAutocomplete
-      onAutocompleteMounted={onAutocompleteMounted}
-      onSearchInputMounted={noop}
-      onPlacesChanged={onPlacesChanged}
-    />
-  </GoogleMap>
-);
+export class PotholesMapBase extends React.Component {
+  constructor(props) {
+    super(props);
+    const { center } = props;
+    this.state = {
+      dragging: false,
+      center: center || DEFAULT_CENTER,
+    };
+  }
 
-PotholesMapPure.propTypes = {
+  // `react-google-maps` calls `map.setCenter()` whenever the `center` prop
+  // is a different object, and calling it during a drag cancels the drag:
+  // the map moves a little, snaps back, and the user has to start again.
+  // The page updates the marker on every `center_changed`, so hold `center`
+  // still while the user drags. The marker still follows the new center.
+  // After the drag, take the page's center again so a new place can move the
+  // map.
+  static getDerivedStateFromProps({ center }, state) {
+    if (state.dragging || !center) {
+      return null;
+    }
+
+    const { center: held } = state;
+    if (held && held.lat === center.lat && held.lng === center.lng) {
+      return null;
+    }
+
+    return { center };
+  }
+
+  handleDragStart = () => {
+    this.setState({ dragging: true });
+  };
+
+  handleDragEnd = () => {
+    // The page stores the final center before the held center is released.
+    this.props.onDragEnd();
+    this.setState({ dragging: false });
+  };
+
+  render() {
+    const {
+      marker,
+      onRef,
+      onMapClick,
+      onCenterChanged,
+      onAutocompleteMounted,
+      onPlacesChanged,
+    } = this.props;
+
+    return (
+      <GoogleMap
+        defaultZoom={16}
+        center={this.state.center}
+        ref={onRef}
+        onClick={event => onMapClick(toLatLng(event.latLng))}
+        onCenterChanged={onCenterChanged}
+        onDragStart={this.handleDragStart}
+        onDragEnd={this.handleDragEnd}
+        options={{
+          mapTypeControl: false,
+          streetViewControl: false,
+          fullscreenControl: false,
+          zoomControl: true,
+          gestureHandling: 'greedy',
+        }}
+      >
+        <Marker position={marker || this.state.center} />
+        <NycAddressAutocomplete
+          onAutocompleteMounted={onAutocompleteMounted}
+          onSearchInputMounted={noop}
+          onPlacesChanged={onPlacesChanged}
+        />
+      </GoogleMap>
+    );
+  }
+}
+
+PotholesMapBase.propTypes = {
   center: PropTypes.shape({
     lat: PropTypes.number.isRequired,
     lng: PropTypes.number.isRequired,
@@ -64,13 +107,15 @@ PotholesMapPure.propTypes = {
     lat: PropTypes.number.isRequired,
     lng: PropTypes.number.isRequired,
   }),
+  onRef: PropTypes.func.isRequired,
   onMapClick: PropTypes.func.isRequired,
-  onMarkerMoved: PropTypes.func.isRequired,
+  onCenterChanged: PropTypes.func.isRequired,
+  onDragEnd: PropTypes.func.isRequired,
   onAutocompleteMounted: PropTypes.func.isRequired,
   onPlacesChanged: PropTypes.func.isRequired,
 };
 
-PotholesMapPure.defaultProps = {
+PotholesMapBase.defaultProps = {
   center: DEFAULT_CENTER,
   marker: null,
 };
@@ -95,6 +140,6 @@ const PotholesMap = compose(
   }),
   withScriptjs,
   withGoogleMap,
-)(PotholesMapPure);
+)(PotholesMapBase);
 
 export default PotholesMap;

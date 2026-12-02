@@ -1121,8 +1121,15 @@ class Potholes extends React.Component {
         <header className={s.intro}>
           <h1>Report a pothole</h1>
           <p>
-            We fill the NYC DOT pothole form for you and return the defect ID.
-            Your report is filed with DOT; nothing is saved to Reported.
+            We fill{' '}
+            <a href="https://a841-dotvweb01.nyc.gov/potholeform/ViewController/CreateComplaint.aspx">
+              the NYC DOT pothole form
+            </a>{' '}
+            for you and return the defect ID you can use to{' '}
+            <a href="https://a841-dotvweb01.nyc.gov/Potholeform/ViewController/CheckStatus.aspx">
+              check the repair status
+            </a>
+            . Your report is filed with DOT; nothing is saved to Reported.
           </p>
         </header>
 

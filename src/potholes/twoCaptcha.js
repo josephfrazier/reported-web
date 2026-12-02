@@ -4,7 +4,7 @@ const CREATE_TASK_URL = 'https://api.2captcha.com/createTask';
 const GET_TASK_RESULT_URL = 'https://api.2captcha.com/getTaskResult';
 const DEFAULT_POLL_INTERVAL_MS = 5 * 1000;
 const DEFAULT_TIMEOUT_MS = 120 * 1000;
-const DEFAULT_MIN_SCORE = 0.3;
+const DEFAULT_MIN_SCORE = 0.7;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 

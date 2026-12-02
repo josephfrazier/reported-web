@@ -43,7 +43,7 @@ describe('solveRecaptchaV3', () => {
         type: 'RecaptchaV3TaskProxyless',
         websiteURL: base.pageUrl,
         websiteKey: base.sitekey,
-        minScore: 0.3,
+        minScore: 0.7,
       },
     });
     expect(post.mock.calls[2][1]).toEqual({

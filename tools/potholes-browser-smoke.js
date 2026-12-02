@@ -83,7 +83,7 @@ const main = async () => {
 
   const browser = await chromium.launch({
     headless: true,
-    args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+    args: ['--disable-dev-shm-usage', '--disable-gpu'],
   });
   try {
     console.info('browser.version():', browser.version());

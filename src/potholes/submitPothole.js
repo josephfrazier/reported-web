@@ -410,12 +410,13 @@ const launchOptions = {
   headless: true,
   // The headless shell's own reCAPTCHA v3 token is rejected by DOT, so page 1
   // uses the 2Captcha solver first when a key is set. The shell keeps the
-  // Heroku slug smaller than the full Chrome for Testing build.
+  // Heroku slug smaller than the full Chrome for Testing build. The Chromium
+  // sandbox stays on; the build smoke fails if the dyno cannot provide the
+  // user namespaces it needs.
   args: [
     '--disable-blink-features=AutomationControlled',
     '--disable-gpu',
     '--disable-dev-shm-usage',
-    '--no-sandbox',
   ],
 };
 

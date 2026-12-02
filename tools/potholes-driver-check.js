@@ -12,7 +12,7 @@
  * Run with babel-node and put `--` before the options:
  *   ./node_modules/.bin/babel-node tools/potholes-driver-check.js -- --help
  *   ./node_modules/.bin/babel-node tools/potholes-driver-check.js -- \
- *     --first-name Joseph --last-name Frazier --email you@example.com \
+ *     --first-name First --last-name Last --email you@example.com \
  *     --house-number 55 --street "Water Street" --borough Manhattan \
  *     --specific-location "Opposite 55 Water Street" \
  *     --photo ~/Downloads/pothole.jpg
@@ -69,7 +69,7 @@ Run with babel-node and put -- before these options:
 Options:
   --first-name <name>        (default: Recon)
   --last-name <name>         (default: Test)
-  --email <email>            (default: potholes-recon@reported.nyc)
+  --email <email>            (required; DOT receives it when page 1 is filled)
   --phone <phone>            (default: empty; if set, must contain 10 digits)
   --date <YYYY-MM-DD>        (default: three days ago or the photo's EXIF date)
   --house-number <number>    (default: 55 or the photo's reverse-geocoded address)
@@ -110,6 +110,12 @@ const run = async () => {
   if (values.help) {
     console.info(usage);
     return;
+  }
+
+  if (!values.email) {
+    throw new Error(
+      '--email is required; DOT receives it when the tool fills page 1.',
+    );
   }
 
   let exifDate = null;
@@ -200,7 +206,7 @@ const run = async () => {
     const fields = {
       firstName: values['first-name'] || 'Recon',
       lastName: values['last-name'] || 'Test',
-      email: values.email || 'potholes-recon@reported.nyc',
+      email: values.email,
       phone,
       dateDetected,
       houseNumber: values['house-number'] || exifAddress?.houseNumber || '55',

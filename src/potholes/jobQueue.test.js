@@ -6,7 +6,7 @@ import createJobQueue from './jobQueue.js';
 const fields = {
   firstName: 'Recon',
   lastName: 'Test',
-  email: 'recon@reported.nyc',
+  email: 'recon@example.com',
   phone: '',
   dateDetected: '2020-01-01',
   houseNumber: '55',
@@ -50,7 +50,7 @@ const buildQueue = (overrides = {}) => {
 const enqueue = (queue, overrides = {}) =>
   queue.createJob({
     userId: 'u1',
-    email: 'recon@reported.nyc',
+    email: 'recon@example.com',
     ip: '203.0.113.1',
     fields,
     attachments,

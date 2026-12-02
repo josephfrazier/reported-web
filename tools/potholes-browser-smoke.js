@@ -8,6 +8,7 @@
  *   heroku run node tools/potholes-browser-smoke.js -a <app>
  *
  * It launches the headless shell that the driver uses and opens about:blank.
+ * It never contacts DOT.
  */
 
 const fs = require('fs');

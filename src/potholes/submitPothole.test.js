@@ -15,7 +15,7 @@ process.env.TWO_CAPTCHA_API_KEY = '';
 const fields = {
   firstName: 'Recon',
   lastName: 'Test',
-  email: 'recon@reported.nyc',
+  email: 'recon@example.com',
   phone: '555-0100',
   dateDetected: '2020-01-01',
   houseNumber: '55',
@@ -158,7 +158,7 @@ describe('submitPothole', () => {
     expect(page.state.clicked).toContain('#bSubmit');
     expect(page.state.clicked).not.toContain('#btSubmit');
     expect(page.state.filled['#txFirstName']).toBe('Recon');
-    expect(page.state.filled['#txEmail']).toBe('recon@reported.nyc');
+    expect(page.state.filled['#txEmail']).toBe('recon@example.com');
     expect(page.state.filled['#txDateObserved']).toBe('01/01/2020');
     expect(page.state.filled['#txHouseNumber']).toBe('55');
     expect(page.state.filled['#iddOnstreet_txTextBox']).toBe('Water Street');

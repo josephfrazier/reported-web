@@ -3817,6 +3817,71 @@ describe('Home', () => {
     });
   });
 
+  test('opens the pothole page from the Type dropdown without selecting it', () => {
+    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+    const initialType = typeofcomplaintValues[1];
+    const homeRef = React.createRef();
+    const tree = renderHome({
+      homeRef,
+      enablePotholes: true,
+      initialState: {
+        email: 'test@example.com',
+        loginSuccessful: true,
+        typeofcomplaint: initialType,
+        // The Type dropdown appears once the report has an attachment.
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+      },
+    });
+
+    const select = tree.root.findByProps({ name: 'typeofcomplaint' });
+    const option = tree.root.findByProps({ value: '__report_pothole__' });
+    expect(option.props.children).toBe('Pothole (opens a new tab)');
+
+    const target = {
+      name: 'typeofcomplaint',
+      type: 'select-one',
+      value: '__report_pothole__',
+    };
+    renderer.act(() => {
+      select.props.onChange({ target });
+    });
+
+    expect(open).toHaveBeenCalledWith(
+      '/potholes',
+      '_blank',
+      'noopener,noreferrer',
+    );
+    expect(homeRef.current.state.typeofcomplaint).toBe(initialType);
+    expect(target.value).toBe(initialType);
+
+    open.mockRestore();
+    global.URL.createObjectURL = originalCreateObjectURL;
+    tree.unmount();
+  });
+
+  test('only offers the pothole option when the pothole page is enabled', () => {
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+    const tree = renderHome({
+      initialState: {
+        email: 'test@example.com',
+        loginSuccessful: true,
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+      },
+    });
+    expect(() =>
+      tree.root.findByProps({ value: '__report_pothole__' }),
+    ).toThrow();
+    global.URL.createObjectURL = originalCreateObjectURL;
+    tree.unmount();
+  });
+
   test('shows the withhold notice once, until dismissed or the box is checked', () => {
     const initialState = {
       email: 'test@example.com',

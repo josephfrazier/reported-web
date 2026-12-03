@@ -3358,9 +3358,7 @@ class Home extends React.Component {
                       role="status"
                       className={homeStyles['potholes-notice-banner']}
                     >
-                      <span>
-                        New: you can now report potholes as well
-                      </span>
+                      <span>New: you can now report potholes as well</span>
                       <span className={homeStyles['user-actions']}>
                         <a
                           href="/potholes"

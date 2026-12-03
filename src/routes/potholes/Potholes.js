@@ -964,6 +964,12 @@ class Potholes extends React.Component {
           street: '',
           borough: '',
           specificLocation: '',
+          // Start the next report at the default view, so the map does not
+          // look like it already holds the next pothole's location.
+          mapCenter: {
+            lat: DEFAULT_MAP_CENTER.lat,
+            lng: DEFAULT_MAP_CENTER.lng,
+          },
           mapTouched: false,
           locationProvenance: '',
           locationAddress: '',

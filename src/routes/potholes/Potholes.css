@@ -96,6 +96,12 @@
 .map-view {
   position: absolute;
   inset: 0;
+  user-select: none;
+}
+
+.map-view canvas,
+.map-pin svg {
+  -webkit-user-drag: none;
 }
 
 .map-loading {

@@ -646,6 +646,12 @@ class Potholes extends React.Component {
 
   handlePhotoInputRef = input => {
     this.photoInput = input;
+    if (this.photoInput && this.state.photos.length === 0) {
+      // A browser can restore a file input's filename after a reload without
+      // the file itself. The photo list is the source of truth, so clear the
+      // label when there is no photo to match it.
+      this.photoInput.value = '';
+    }
   };
 
   // The native file input names its own `files`, not the photos state. Set

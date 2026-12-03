@@ -28,9 +28,8 @@ const isHttpStatus = value =>
 // `stack` stays out: it is server detail, and the whole error reaches the log
 // either way.
 const handlePromiseRejection = res => error => {
-  // The request path identifies the endpoint -- the pothole API's paths start
-  // with /api/potholes -- so a log line stays attributable even when the
-  // error's own message is generic.
+  // The request path identifies the endpoint, so a log line stays
+  // attributable even when the error's own message is generic.
   const path = res.req?.path;
   console.error(path ? { path, error } : { error });
 

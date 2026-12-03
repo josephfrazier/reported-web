@@ -223,8 +223,8 @@ export default function installPotholesApi(
     }
   });
 
-  // Suggestions for the pothole page's address search box. The search is
-  // session-gated because this process is the public face of the city's
+  // Suggestions for the pothole page's address search box. Require a session
+  // so anonymous clients cannot use this server as a proxy for the city's
   // geocoder.
   app.get('/api/potholes/geosearch', searchLimiter, async (req, res) => {
     if (!enabled) {

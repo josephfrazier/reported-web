@@ -127,7 +127,11 @@ export default class PotholesMap extends React.Component {
     const { onPlaceSelected } = this.props;
     return (
       <div className={s['map-canvas']}>
-        <div className={s['map-view']} ref={this.handleContainer} />
+        <div
+          className={s['map-view']}
+          ref={this.handleContainer}
+          onDragStart={event => event.preventDefault()}
+        />
         <PotholesAddressSearch onSelect={onPlaceSelected} />
         {loading && !error && (
           <div className={s['map-loading']} role="status">
@@ -136,8 +140,12 @@ export default class PotholesMap extends React.Component {
           </div>
         )}
         {!loading && !error && (
-          <div className={s['map-pin']} aria-hidden="true">
-            <svg width="24" height="34" viewBox="0 0 24 34">
+          <div
+            className={s['map-pin']}
+            aria-hidden="true"
+            onDragStart={event => event.preventDefault()}
+          >
+            <svg width="24" height="34" viewBox="0 0 24 34" draggable={false}>
               <path
                 d="M12 1C6.5 1 2 5.5 2 11c0 7.5 10 21 10 21s10-13.5 10-21C22 5.5 17.5 1 12 1zm0 14a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"
                 fill="#d93025"

@@ -4,14 +4,13 @@ import { rateLimit } from 'express-rate-limit';
 import { detectFromBuffer } from 'mime-bytes/file-type-detector';
 import { isImage } from '../isImage.js';
 import { attachmentFilePath } from '../attachmentStore.js';
+import { BOROUGH_NAMES, MAX_PHOTOS, MAX_PHOTO_BYTES } from './constants.js';
 
-const MAX_ATTACHMENTS = 3;
-const MAX_ATTACHMENT_BYTES = 20 * 1000 * 1000;
 const MAX_JOB_BODY_BYTES = 200 * 1000; // the fields + photo descriptors only
 const ATTACHMENT_ID_RE = /^[0-9a-f]{64}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const BOROUGHS = new Set([1, 2, 3, 4, 5]);
+const BOROUGHS = new Set(Object.keys(BOROUGH_NAMES).map(Number));
 
 const NY_DAY = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/New_York',
@@ -111,8 +110,8 @@ const validateAttachments = async attachments => {
   if (!Array.isArray(attachments) || attachments.length < 1) {
     throw httpError(400, 'Add at least one photo.');
   }
-  if (attachments.length > MAX_ATTACHMENTS) {
-    throw httpError(400, `Add at most ${MAX_ATTACHMENTS} photos.`);
+  if (attachments.length > MAX_PHOTOS) {
+    throw httpError(400, `Add at most ${MAX_PHOTOS} photos.`);
   }
 
   const seen = new Set();
@@ -141,7 +140,7 @@ const validateAttachments = async attachments => {
         'One of your photos expired. Please re-add it and try again.',
       );
     }
-    if (stat.size > MAX_ATTACHMENT_BYTES) {
+    if (stat.size > MAX_PHOTO_BYTES) {
       throw httpError(400, 'Each photo must be under 20 MB.');
     }
 
@@ -172,8 +171,9 @@ const validateAttachments = async attachments => {
  * Install the /api/potholes routes on an Express app.
  *
  * Everything is injected so the handlers can be tested against a bare app:
- * `authenticateRequest` is the session adapter, `queue` is the job queue, and
- * `handlePromiseRejection` is the server's error responder.
+ * `authenticateRequest` is the session adapter, `queue` is the job queue,
+ * `handlePromiseRejection` is the server's error responder, and
+ * `autocomplete` answers the address search box.
  */
 export default function installPotholesApi(
   app,
@@ -183,11 +183,20 @@ export default function installPotholesApi(
     authenticateRequest,
     handlePromiseRejection,
     unlimitedEmails = [],
+    autocomplete = async () => [],
   },
 ) {
   const jobLimiter = rateLimit({
     windowMs: 60 * 1000,
     limit: 30, // a flood stop; the queue's per-user limits are the real bound
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+  });
+
+  // The search box debounces its own requests; this is only a flood stop.
+  const searchLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
   });
@@ -209,6 +218,32 @@ export default function installPotholesApi(
         LastName: user.get('LastName'),
         Phone: user.get('Phone'),
       });
+    } catch (error) {
+      handlePromiseRejection(res)(error);
+    }
+  });
+
+  // Suggestions for the pothole page's address search box. The search is
+  // session-gated because this process is the public face of the city's
+  // geocoder.
+  app.get('/api/potholes/geosearch', searchLimiter, async (req, res) => {
+    if (!enabled) {
+      notFound(res);
+      return;
+    }
+    try {
+      await authenticateRequest(req, res)();
+      const text = String(req.query.text || '').trim();
+      if (text.length < 3) {
+        res.json({ results: [] });
+        return;
+      }
+      const results = await autocomplete({
+        text: text.slice(0, 100),
+        lat: Number(req.query.lat),
+        long: Number(req.query.lng),
+      });
+      res.json({ results });
     } catch (error) {
       handlePromiseRejection(res)(error);
     }

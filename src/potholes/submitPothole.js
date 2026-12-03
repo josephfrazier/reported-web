@@ -4,12 +4,15 @@ import path from 'path';
 import crypto from 'crypto';
 import { chromium } from 'playwright';
 import { attachmentFilePath } from '../attachmentStore.js';
+import {
+  BOROUGH_NAMES,
+  CHECK_STATUS_URL,
+  MAX_SPECIFIC_LOCATION_LENGTH,
+} from './constants.js';
 import createTwoCaptchaSolver from './twoCaptcha.js';
 
 const START_URL =
   'https://a841-dotvweb01.nyc.gov/potholeform/ViewController/CreateComplaint.aspx';
-const CHECK_STATUS_URL =
-  'https://a841-dotvweb01.nyc.gov/Potholeform/ViewController/CheckStatus.aspx';
 
 // The site key is written into the page's api.js?render= URL and its
 // grecaptcha.execute call. It is public.
@@ -21,15 +24,6 @@ const JOB_TIMEOUT_MS = 5 * 60 * 1000;
 // runs first, because the headless shell's own token does not pass DOT.
 const MAX_PAGE_1_ATTEMPTS = 3;
 const MAX_SOLVER_ATTEMPTS = 3;
-const MAX_SPECIFIC_LOCATION_LENGTH = 50;
-
-const BOROUGH_NAMES = {
-  1: 'Manhattan',
-  2: 'Bronx',
-  3: 'Brooklyn',
-  4: 'Queens',
-  5: 'Staten Island',
-};
 
 const driverError = (status, message, screenshot) => {
   const error = new Error(message);

@@ -49,6 +49,7 @@ const startApp = async ({
   queue = makeQueue(),
   unlimitedEmails = [],
   auth,
+  autocomplete = jest.fn(async () => []),
 } = {}) => {
   const app = express();
   app.use(express.json());
@@ -58,6 +59,7 @@ const startApp = async ({
     authenticateRequest: auth || (() => async () => ({ user })),
     handlePromiseRejection,
     unlimitedEmails,
+    autocomplete,
   });
   const server = app.listen(0);
   await new Promise(resolve => server.once('listening', resolve));
@@ -120,6 +122,9 @@ describe('potholes API', () => {
 
     expect((await fetch(`${base}/api/potholes/session`)).status).toBe(404);
     expect((await fetch(`${base}/api/potholes/jobs/active`)).status).toBe(404);
+    expect(
+      (await fetch(`${base}/api/potholes/geosearch?text=55%20Water`)).status,
+    ).toBe(404);
     expect((await postJob(base, validBody())).status).toBe(404);
   });
 
@@ -244,6 +249,54 @@ describe('potholes API', () => {
     });
     expect(response.status).toBe(400);
     expect((await response.json()).error.message).toMatch(/image/i);
+  });
+
+  test('returns address suggestions from the injected geocoder', async () => {
+    const suggestions = [
+      {
+        label: '55 WATER STREET, New York, NY, USA',
+        name: '55 WATER STREET',
+        latitude: 40.703236,
+        longitude: -74.00907,
+      },
+    ];
+    const autocomplete = jest.fn(async () => suggestions);
+    const { base } = await startApp({ autocomplete });
+
+    const response = await fetch(
+      `${base}/api/potholes/geosearch?text=55%20Water`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ results: suggestions });
+    expect(autocomplete).toHaveBeenCalledWith({
+      text: '55 Water',
+      lat: NaN,
+      long: NaN,
+    });
+  });
+
+  test('skips the geocoder for a short search', async () => {
+    const autocomplete = jest.fn(async () => []);
+    const { base } = await startApp({ autocomplete });
+
+    const response = await fetch(`${base}/api/potholes/geosearch?text=55`);
+
+    expect(await response.json()).toEqual({ results: [] });
+    expect(autocomplete).not.toHaveBeenCalled();
+  });
+
+  test('requires a session for the address search', async () => {
+    const auth = () => async () => {
+      const error = new Error('Please log in.');
+      error.status = 401;
+      throw error;
+    };
+    const { base } = await startApp({ auth });
+
+    expect(
+      (await fetch(`${base}/api/potholes/geosearch?text=55%20Water`)).status,
+    ).toBe(401);
   });
 
   test('returns a job only to its owner', async () => {

@@ -195,3 +195,54 @@ export async function geosearch({ lat, long, address }) {
 
   return answer;
 }
+
+const AUTOCOMPLETE_URL = 'https://geosearch.planninglabs.nyc/v2/autocomplete';
+
+// Keep suggestions inside NYC, like the Google Autocomplete widget did.
+const NYC_BOUNDS = {
+  minLon: -74.255735,
+  maxLon: -73.700272,
+  minLat: 40.496044,
+  maxLat: 40.915256,
+};
+
+/**
+ * Address and venue suggestions for the pothole page. This is the same city
+ * geocoder the reverse lookup uses, so the selected point can be canonicalized
+ * by DOT's address directory afterward.
+ */
+export async function geosearchAutocomplete({ text, lat, long }) {
+  const params = {
+    text,
+    size: 5,
+    'boundary.rect.min_lon': NYC_BOUNDS.minLon,
+    'boundary.rect.max_lon': NYC_BOUNDS.maxLon,
+    'boundary.rect.min_lat': NYC_BOUNDS.minLat,
+    'boundary.rect.max_lat': NYC_BOUNDS.maxLat,
+  };
+  if (Number.isFinite(lat) && Number.isFinite(long)) {
+    params['focus.point.lat'] = lat;
+    params['focus.point.lon'] = long;
+  }
+
+  const { data } = await axios.get(AUTOCOMPLETE_URL, { params, timeout: 5000 });
+
+  return (data.features || [])
+    .map(({ properties, geometry }) => {
+      const feature = properties || {};
+      return {
+        label: feature.label,
+        name: feature.name,
+        housenumber: feature.housenumber,
+        street: feature.street,
+        latitude: geometry?.coordinates?.[1],
+        longitude: geometry?.coordinates?.[0],
+      };
+    })
+    .filter(
+      result =>
+        Boolean(result.label) &&
+        Number.isFinite(result.latitude) &&
+        Number.isFinite(result.longitude),
+    );
+}

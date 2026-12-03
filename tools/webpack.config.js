@@ -283,6 +283,19 @@ const config = {
         },
       },
 
+      // maplibre-gl's worker is a self-contained ES module that MapLibre
+      // loads from its own URL; the page sets that URL explicitly (see
+      // src/routes/potholes/maplibre.js), so emit it as a static asset.
+      // file-loader emits CommonJS, so the .mjs file needs `javascript/auto`.
+      {
+        test: /maplibre-gl[/\\]dist[/\\]maplibre-gl-worker\.mjs$/,
+        type: 'javascript/auto',
+        loader: 'file-loader',
+        options: {
+          name: staticAssetName,
+        },
+      },
+
       // Exclude dev modules from production build
       ...(isDebug
         ? []
@@ -311,6 +324,13 @@ const config = {
   ignoreWarnings: [
     {
       module: /exifr[/\\]dist[/\\]full\.umd\.js/,
+      message:
+        /Critical dependency: the request of a dependency is an expression/,
+    },
+    {
+      // MapLibre computes its worker URL at runtime; the page sets the URL
+      // explicitly, so the dynamic expression does not matter.
+      module: /maplibre-gl[/\\]dist[/\\]maplibre-gl\.mjs/,
       message:
         /Critical dependency: the request of a dependency is an expression/,
     },

@@ -6,6 +6,7 @@ import axios from 'axios';
 
 import {
   geosearch,
+  geosearchAutocomplete,
   getPadAddress,
   selectCanonicalFeature,
 } from './geoclient.js';
@@ -426,5 +427,77 @@ describe('geosearch', () => {
       'RESET BY SNAPSHOT TEST, WOULD BE A NUMBER LIKE `1785874040249`';
 
     expect(result).toMatchSnapshot();
+  });
+});
+
+describe('geosearchAutocomplete', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('asks for NYC predictions and trims the features', async () => {
+    const axiosGet = jest.spyOn(axios, 'get').mockResolvedValue({
+      data: {
+        features: [
+          {
+            properties: {
+              label: '55 WATER STREET, New York, NY, USA',
+              name: '55 WATER STREET',
+              housenumber: '55',
+              street: 'WATER STREET',
+            },
+            geometry: { coordinates: [-74.00907, 40.703236] },
+          },
+          {
+            properties: { label: 'no coordinates' },
+            geometry: { coordinates: [] },
+          },
+        ],
+      },
+    });
+
+    const results = await geosearchAutocomplete({
+      text: '55 Water',
+      lat: 40.7,
+      long: -74,
+    });
+
+    expect(axiosGet).toHaveBeenCalledWith(
+      'https://geosearch.planninglabs.nyc/v2/autocomplete',
+      expect.objectContaining({
+        params: expect.objectContaining({
+          text: '55 Water',
+          size: 5,
+          'boundary.rect.min_lon': -74.255735,
+          'boundary.rect.max_lon': -73.700272,
+          'boundary.rect.min_lat': 40.496044,
+          'boundary.rect.max_lat': 40.915256,
+          'focus.point.lat': 40.7,
+          'focus.point.lon': -74,
+        }),
+      }),
+    );
+    expect(results).toEqual([
+      {
+        label: '55 WATER STREET, New York, NY, USA',
+        name: '55 WATER STREET',
+        housenumber: '55',
+        street: 'WATER STREET',
+        latitude: 40.703236,
+        longitude: -74.00907,
+      },
+    ]);
+  });
+
+  test('leaves out the focus point when the map has no center', async () => {
+    const axiosGet = jest.spyOn(axios, 'get').mockResolvedValue({
+      data: { features: [] },
+    });
+
+    await geosearchAutocomplete({ text: '55 Water' });
+
+    const { params } = axiosGet.mock.calls[0][1];
+    expect(params).not.toHaveProperty('focus.point.lat');
+    expect(params).not.toHaveProperty('focus.point.lon');
   });
 });

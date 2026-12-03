@@ -3,14 +3,22 @@ import PropTypes from 'prop-types';
 import axios from 'axios';
 import exifr from 'exifr/dist/full.umd.js';
 import withStyles from 'isomorphic-style-loader/withStyles';
+import maplibreStyles from 'maplibre-gl/dist/maplibre-gl.css';
 import CommitFooter from '../../components/CommitFooter.js';
+import {
+  BOROUGH_NAMES,
+  CHECK_STATUS_URL,
+  JOB_TTL_MS,
+  MAX_PHOTOS,
+  MAX_PHOTO_BYTES,
+  MAX_SPECIFIC_LOCATION_LENGTH,
+  TERMINAL_STATUSES as TERMINAL_STATUS_LIST,
+} from '../../potholes/constants.js';
 import {
   readStoredContact,
   writeStoredContact,
 } from '../../potholes/contactStorage.js';
-import potholeLocationFields, {
-  BOROUGH_NAMES,
-} from '../../potholes/locationFields.js';
+import potholeLocationFields from '../../potholes/locationFields.js';
 import {
   deleteJobPhotosExcept,
   loadJobPhotos,
@@ -20,26 +28,11 @@ import {
 import PotholesMap from './PotholesMap.js';
 import s from './Potholes.css';
 
-const MAX_PHOTOS = 3;
-const MAX_PHOTO_BYTES = 20 * 1000 * 1000;
 const POLL_INTERVAL_MS = 4000;
-// The queue deletes a terminal job, and with it its last screenshot, after
-// `DEFAULT_JOB_TTL_MS` in src/potholes/jobQueue.js.
-const SCREENSHOT_TTL_MS = 15 * 60 * 1000;
 const STORAGE_KEY = 'reportedWebPotholesJobs';
-const CHECK_STATUS_URL =
-  'https://a841-dotvweb01.nyc.gov/Potholeform/ViewController/CheckStatus.aspx';
 
-const TERMINAL_STATUSES = new Set([
-  'done',
-  'ready_to_submit',
-  'captcha_required',
-  'form_rejected',
-  'submitted_unknown',
-  'error',
-  'expired',
-  'interrupted',
-]);
+// The page also marks a job interrupted when the server no longer knows it.
+const TERMINAL_STATUSES = new Set([...TERMINAL_STATUS_LIST, 'interrupted']);
 
 const isTerminal = job => TERMINAL_STATUSES.has(job.status);
 const isActive = job => !isTerminal(job);
@@ -50,7 +43,7 @@ const isActive = job => !isTerminal(job);
 const hasScreenshot = job =>
   Boolean(job.screenshotAt) &&
   job.status !== 'interrupted' &&
-  !(job.finishedAt && Date.now() - Number(job.finishedAt) > SCREENSHOT_TTL_MS);
+  !(job.finishedAt && Date.now() - Number(job.finishedAt) > JOB_TTL_MS);
 
 // From `submitting` onward the final DOT submit may already have been
 // clicked, so a job lost to a server restart must not invite a blind retry.
@@ -349,7 +342,6 @@ class Potholes extends React.Component {
       specificLocation: '',
 
       mapCenter: null,
-      mapMarker: null,
       mapTouched: false,
       locationAddress: '',
       locationError: null,
@@ -364,7 +356,6 @@ class Potholes extends React.Component {
     this.mounted = false;
     this.pollTimer = null;
     this.pollBusy = false;
-    this.autocomplete = null;
     this.mapRef = null;
     this.locationRequestId = 0;
   }
@@ -673,10 +664,8 @@ class Potholes extends React.Component {
   setMapLocation = async ({ latitude, longitude, address }) => {
     const requestId = this.locationRequestId + 1;
     this.locationRequestId = requestId;
-    const marker = { lat: latitude, lng: longitude };
     this.setState({
-      mapMarker: marker,
-      mapCenter: marker,
+      mapCenter: { lat: latitude, lng: longitude },
       mapTouched: true,
       isLocating: true,
       locationError: null,
@@ -727,19 +716,6 @@ class Potholes extends React.Component {
     this.mapRef = mapRef;
   };
 
-  // The pin sits at the map center. While the user drags, move the marker
-  // with the center; the map component holds its controlled center still so
-  // the drag keeps going.
-  handleMapCenterChanged = () => {
-    if (!this.mapRef) {
-      return;
-    }
-    const center = this.mapRef.getCenter();
-    this.setState({
-      mapMarker: { lat: center.lat(), lng: center.lng() },
-    });
-  };
-
   handleMapClick = ({ latitude, longitude }) => {
     this.setMapLocation({ latitude, longitude });
   };
@@ -750,32 +726,21 @@ class Potholes extends React.Component {
     }
     const center = this.mapRef.getCenter();
     this.setMapLocation({
-      latitude: center.lat(),
-      longitude: center.lng(),
+      latitude: center.lat,
+      longitude: center.lng,
     });
   };
 
-  handleAutocompleteMounted = autocomplete => {
-    this.autocomplete = autocomplete;
-  };
-
-  handlePlacesChanged = () => {
-    // `getPlace()` also returns a geometry-less result when the user types
-    // text without picking a prediction, so leave the map where it is then.
-    const place = this.autocomplete?.getPlace();
-    const location = place?.geometry?.location;
-    if (!location) {
-      return;
-    }
+  handlePlaceSelected = ({ latitude, longitude, name, label }) => {
     // Only send an address-like selection. A venue such as "City Hall" can
     // match the venue itself, which has no house number, while DOT needs a
     // street address; without it, the pin and PAD supply the nearest one.
-    const selectedAddress = [place.name, place.formatted_address]
+    const selectedAddress = [name, label]
       .filter(Boolean)
       .find(value => /^\d/.test(value.trim()));
     this.setMapLocation({
-      latitude: location.lat(),
-      longitude: location.lng(),
+      latitude,
+      longitude,
       address: selectedAddress,
     });
   };
@@ -935,7 +900,6 @@ class Potholes extends React.Component {
           street: '',
           borough: '',
           specificLocation: '',
-          mapMarker: null,
           mapTouched: false,
           locationAddress: '',
           locationError: null,
@@ -1196,7 +1160,6 @@ class Potholes extends React.Component {
       email,
       Phone,
       mapCenter,
-      mapMarker,
       locationAddress,
       locationError,
       isLocating,
@@ -1275,13 +1238,10 @@ class Potholes extends React.Component {
             <div className={s.map}>
               <PotholesMap
                 center={mapCenter}
-                marker={mapMarker}
                 onRef={this.handleMapRef}
                 onMapClick={this.handleMapClick}
-                onCenterChanged={this.handleMapCenterChanged}
                 onDragEnd={this.handleMapDragEnd}
-                onAutocompleteMounted={this.handleAutocompleteMounted}
-                onPlacesChanged={this.handlePlacesChanged}
+                onPlaceSelected={this.handlePlaceSelected}
               />
             </div>
             <span className={s.hint}>
@@ -1308,7 +1268,7 @@ class Potholes extends React.Component {
                 id="potholes-specific-location"
                 name="specificLocation"
                 type="text"
-                maxLength={50}
+                maxLength={MAX_SPECIFIC_LOCATION_LENGTH}
                 placeholder="Opposite 55 Water Street"
                 value={specificLocation}
                 onChange={this.handleChange}
@@ -1446,4 +1406,4 @@ class Potholes extends React.Component {
   }
 }
 
-export default withStyles(s)(Potholes);
+export default withStyles(maplibreStyles, s)(Potholes);

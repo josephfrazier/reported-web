@@ -1,13 +1,6 @@
 import formatGeosearchAddress from '../formatGeosearchAddress.js';
 import selectGeosearchFeature from '../selectGeosearchFeature.js';
-
-export const BOROUGH_NAMES = {
-  1: 'Manhattan',
-  2: 'Bronx',
-  3: 'Brooklyn',
-  4: 'Queens',
-  5: 'Staten Island',
-};
+import { BOROUGH_NAMES } from './constants.js';
 
 const BOROUGH_CODES = Object.fromEntries(
   Object.entries(BOROUGH_NAMES).map(([code, name]) => [name, code]),

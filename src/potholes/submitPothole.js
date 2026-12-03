@@ -186,8 +186,12 @@ const applyCaptchaToken = async (page, token) => {
   }, token);
 };
 
+// `readFormError` scans the whole page, so its regex stays specific: a bare
+// `recaptcha` there could match the page's own widget text. This runs on a
+// line that scan already chose, so it can fall back to any `recaptcha`
+// wording.
 const isCaptchaText = text =>
-  /invalid recaptcha|captcha verification|recaptcha/i.test(text || '');
+  /captcha verification|recaptcha/i.test(text || '');
 
 const readBodyText = async page =>
   page

@@ -1279,7 +1279,12 @@ class Potholes extends React.Component {
               street, and borough DOT needs.
             </span>
           </div>
-          {isLocating && <p className={s.hint}>Finding the address…</p>}
+          {isLocating && (
+            <p className={s['location-loading']} role="status">
+              <span className={s.spinner} aria-hidden="true" />
+              Looking up the DOT location…
+            </p>
+          )}
           {!isLocating && locationAddress && (
             <p className={s['location-summary']}>
               DOT location: <strong>{locationAddress}</strong>

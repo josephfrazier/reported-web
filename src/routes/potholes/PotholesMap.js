@@ -16,12 +16,13 @@ const centersDiffer = (a, b) =>
 export default class PotholesMap extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { error: null };
+    this.state = { error: null, loading: true };
     this.container = null;
     this.map = null;
     this.mounted = false;
     this.dragging = false;
     this.dragEnded = false;
+    this.loadingTimer = null;
   }
 
   componentDidMount() {
@@ -42,6 +43,7 @@ export default class PotholesMap extends React.Component {
 
   componentWillUnmount() {
     this.mounted = false;
+    clearTimeout(this.loadingTimer);
     const { onRef } = this.props;
     if (this.map) {
       this.map.remove();
@@ -89,6 +91,18 @@ export default class PotholesMap extends React.Component {
         this.dragging = false;
         this.props.onDragEnd();
       });
+      map.once('load', () => {
+        clearTimeout(this.loadingTimer);
+        if (this.mounted) {
+          this.setState({ loading: false });
+        }
+      });
+      // Do not cover the map forever if its style never loads.
+      this.loadingTimer = setTimeout(() => {
+        if (this.mounted) {
+          this.setState({ loading: false });
+        }
+      }, 15000);
       map.on('click', event => {
         // The pin is fixed at the center, so a click moves the map under it.
         map.jumpTo({ center: event.lngLat });
@@ -101,29 +115,38 @@ export default class PotholesMap extends React.Component {
       onRef(map);
     } catch (error) {
       console.error({ feature: 'potholes', error });
+      clearTimeout(this.loadingTimer);
       if (this.mounted) {
-        this.setState({ error: 'The map could not load.' });
+        this.setState({ error: 'The map could not load.', loading: false });
       }
     }
   };
 
   render() {
-    const { error } = this.state;
+    const { error, loading } = this.state;
     const { onPlaceSelected } = this.props;
     return (
       <div className={s['map-canvas']}>
         <div className={s['map-view']} ref={this.handleContainer} />
         <PotholesAddressSearch onSelect={onPlaceSelected} />
-        <div className={s['map-pin']} aria-hidden="true">
-          <svg width="24" height="34" viewBox="0 0 24 34">
-            <path
-              d="M12 1C6.5 1 2 5.5 2 11c0 7.5 10 21 10 21s10-13.5 10-21C22 5.5 17.5 1 12 1zm0 14a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"
-              fill="#d93025"
-              stroke="#fff"
-              strokeWidth="2"
-            />
-          </svg>
-        </div>
+        {loading && !error && (
+          <div className={s['map-loading']} role="status">
+            <span className={s.spinner} aria-hidden="true" />
+            Loading map…
+          </div>
+        )}
+        {!loading && !error && (
+          <div className={s['map-pin']} aria-hidden="true">
+            <svg width="24" height="34" viewBox="0 0 24 34">
+              <path
+                d="M12 1C6.5 1 2 5.5 2 11c0 7.5 10 21 10 21s10-13.5 10-21C22 5.5 17.5 1 12 1zm0 14a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"
+                fill="#d93025"
+                stroke="#fff"
+                strokeWidth="2"
+              />
+            </svg>
+          </div>
+        )}
         {error && <p className={s['map-error']}>{error}</p>}
       </div>
     );

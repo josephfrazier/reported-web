@@ -22,7 +22,7 @@ import multer from 'multer';
 import StyleContext from 'isomorphic-style-loader/StyleContext';
 import * as Sentry from '@sentry/node';
 
-import { geosearch } from './geoclient.js';
+import { geosearch, geosearchAutocomplete } from './geoclient.js';
 import getVehicleType from './getVehicleType.js';
 import srlookup from './srlookup.js';
 import getSubmissionsWithTasks from './getSubmissionsWithTasks.js';
@@ -362,6 +362,7 @@ installPotholesApi(app, {
   authenticateRequest,
   handlePromiseRejection,
   unlimitedEmails: potholesUnlimitedEmails,
+  autocomplete: geosearchAutocomplete,
 });
 
 app.use('/submissions', (req, res) => {

@@ -3,6 +3,7 @@ import PropTypes from 'prop-types';
 import axios from 'axios';
 import exifr from 'exifr/dist/full.umd.js';
 import withStyles from 'isomorphic-style-loader/withStyles';
+import maplibreStyles from 'maplibre-gl/dist/maplibre-gl.css';
 import CommitFooter from '../../components/CommitFooter.js';
 import {
   BOROUGH_NAMES,
@@ -341,7 +342,6 @@ class Potholes extends React.Component {
       specificLocation: '',
 
       mapCenter: null,
-      mapMarker: null,
       mapTouched: false,
       locationAddress: '',
       locationError: null,
@@ -356,7 +356,6 @@ class Potholes extends React.Component {
     this.mounted = false;
     this.pollTimer = null;
     this.pollBusy = false;
-    this.autocomplete = null;
     this.mapRef = null;
     this.locationRequestId = 0;
   }
@@ -665,10 +664,8 @@ class Potholes extends React.Component {
   setMapLocation = async ({ latitude, longitude, address }) => {
     const requestId = this.locationRequestId + 1;
     this.locationRequestId = requestId;
-    const marker = { lat: latitude, lng: longitude };
     this.setState({
-      mapMarker: marker,
-      mapCenter: marker,
+      mapCenter: { lat: latitude, lng: longitude },
       mapTouched: true,
       isLocating: true,
       locationError: null,
@@ -719,19 +716,6 @@ class Potholes extends React.Component {
     this.mapRef = mapRef;
   };
 
-  // The pin sits at the map center. While the user drags, move the marker
-  // with the center; the map component holds its controlled center still so
-  // the drag keeps going.
-  handleMapCenterChanged = () => {
-    if (!this.mapRef) {
-      return;
-    }
-    const center = this.mapRef.getCenter();
-    this.setState({
-      mapMarker: { lat: center.lat(), lng: center.lng() },
-    });
-  };
-
   handleMapClick = ({ latitude, longitude }) => {
     this.setMapLocation({ latitude, longitude });
   };
@@ -742,32 +726,21 @@ class Potholes extends React.Component {
     }
     const center = this.mapRef.getCenter();
     this.setMapLocation({
-      latitude: center.lat(),
-      longitude: center.lng(),
+      latitude: center.lat,
+      longitude: center.lng,
     });
   };
 
-  handleAutocompleteMounted = autocomplete => {
-    this.autocomplete = autocomplete;
-  };
-
-  handlePlacesChanged = () => {
-    // `getPlace()` also returns a geometry-less result when the user types
-    // text without picking a prediction, so leave the map where it is then.
-    const place = this.autocomplete?.getPlace();
-    const location = place?.geometry?.location;
-    if (!location) {
-      return;
-    }
+  handlePlaceSelected = ({ latitude, longitude, name, label }) => {
     // Only send an address-like selection. A venue such as "City Hall" can
     // match the venue itself, which has no house number, while DOT needs a
     // street address; without it, the pin and PAD supply the nearest one.
-    const selectedAddress = [place.name, place.formatted_address]
+    const selectedAddress = [name, label]
       .filter(Boolean)
       .find(value => /^\d/.test(value.trim()));
     this.setMapLocation({
-      latitude: location.lat(),
-      longitude: location.lng(),
+      latitude,
+      longitude,
       address: selectedAddress,
     });
   };
@@ -927,7 +900,6 @@ class Potholes extends React.Component {
           street: '',
           borough: '',
           specificLocation: '',
-          mapMarker: null,
           mapTouched: false,
           locationAddress: '',
           locationError: null,
@@ -1188,7 +1160,6 @@ class Potholes extends React.Component {
       email,
       Phone,
       mapCenter,
-      mapMarker,
       locationAddress,
       locationError,
       isLocating,
@@ -1267,13 +1238,10 @@ class Potholes extends React.Component {
             <div className={s.map}>
               <PotholesMap
                 center={mapCenter}
-                marker={mapMarker}
                 onRef={this.handleMapRef}
                 onMapClick={this.handleMapClick}
-                onCenterChanged={this.handleMapCenterChanged}
                 onDragEnd={this.handleMapDragEnd}
-                onAutocompleteMounted={this.handleAutocompleteMounted}
-                onPlacesChanged={this.handlePlacesChanged}
+                onPlaceSelected={this.handlePlaceSelected}
               />
             </div>
             <span className={s.hint}>
@@ -1438,4 +1406,4 @@ class Potholes extends React.Component {
   }
 }
 
-export default withStyles(s)(Potholes);
+export default withStyles(maplibreStyles, s)(Potholes);

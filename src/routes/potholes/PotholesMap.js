@@ -1,145 +1,146 @@
 import React from 'react';
 import PropTypes from 'prop-types';
-import { compose, withProps } from 'recompose';
-import {
-  withScriptjs,
-  withGoogleMap,
-  GoogleMap,
-  Marker,
-} from 'react-google-maps';
-
-import NycAddressAutocomplete from '../../components/NycAddressAutocomplete.js';
-import GOOGLE_MAPS_API_KEY from '../../googleMapsApiKey.js';
+import PotholesAddressSearch from './PotholesAddressSearch.js';
+import s from './Potholes.css';
 
 const DEFAULT_CENTER = { lat: 40.7128, lng: -74.006 };
+const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+const CENTER_EPSILON = 1e-9;
 
-const noop = () => {};
+const toLngLat = center => [center.lng, center.lat];
 
-const toLatLng = latLng => ({
-  latitude: latLng.lat(),
-  longitude: latLng.lng(),
-});
+const centersDiffer = (a, b) =>
+  Math.abs(a.lat - b.lat) > CENTER_EPSILON ||
+  Math.abs(a.lng - b.lng) > CENTER_EPSILON;
 
-export class PotholesMapBase extends React.Component {
+export default class PotholesMap extends React.Component {
   constructor(props) {
     super(props);
-    const { center } = props;
-    this.state = {
-      dragging: false,
-      center: center || DEFAULT_CENTER,
-    };
+    this.state = { error: null };
+    this.container = null;
+    this.map = null;
+    this.mounted = false;
+    this.dragging = false;
+    this.dragEnded = false;
   }
 
-  // `react-google-maps` calls `map.setCenter()` whenever the `center` prop
-  // is a different object, and calling it during a drag cancels the drag:
-  // the map moves a little, snaps back, and the user has to start again.
-  // The page updates the marker on every `center_changed`, so hold `center`
-  // still while the user drags. The marker still follows the new center.
-  // After the drag, take the page's center again so a new place can move the
-  // map.
-  static getDerivedStateFromProps({ center }, state) {
-    if (state.dragging || !center) {
-      return null;
-    }
-
-    const { center: held } = state;
-    if (held && held.lat === center.lat && held.lng === center.lng) {
-      return null;
-    }
-
-    return { center };
+  componentDidMount() {
+    this.mounted = true;
+    this.loadMap();
   }
 
-  handleDragStart = () => {
-    this.setState({ dragging: true });
+  componentDidUpdate() {
+    const { center } = this.props;
+    if (!this.map || !center || this.dragging) {
+      return;
+    }
+    const current = this.map.getCenter();
+    if (centersDiffer(current, center)) {
+      this.map.jumpTo({ center: toLngLat(center) });
+    }
+  }
+
+  componentWillUnmount() {
+    this.mounted = false;
+    const { onRef } = this.props;
+    if (this.map) {
+      this.map.remove();
+      this.map = null;
+    }
+    onRef(null);
+  }
+
+  handleContainer = container => {
+    this.container = container;
   };
 
-  handleDragEnd = () => {
-    // The page stores the final center before the held center is released.
-    this.props.onDragEnd();
-    this.setState({ dragging: false });
+  loadMap = async () => {
+    try {
+      // maplibre-gl is an ES module that touches browser globals, so load it
+      // only in the browser and only for this route.
+      const { default: maplibregl } = await import('./maplibre.js');
+      if (!this.mounted || !this.container) {
+        return;
+      }
+      const { center, onMapClick, onRef } = this.props;
+      const map = new maplibregl.Map({
+        container: this.container,
+        style: MAP_STYLE_URL,
+        center: toLngLat(center || DEFAULT_CENTER),
+        zoom: 16,
+      });
+      map.addControl(
+        new maplibregl.NavigationControl({ showCompass: false }),
+        'top-right',
+      );
+      map.on('dragstart', () => {
+        this.dragging = true;
+      });
+      map.on('dragend', () => {
+        // Inertia can keep moving the map after the pointer is released; take
+        // the final center from moveend.
+        this.dragEnded = true;
+      });
+      map.on('moveend', () => {
+        if (!this.dragEnded) {
+          return;
+        }
+        this.dragEnded = false;
+        this.dragging = false;
+        this.props.onDragEnd();
+      });
+      map.on('click', event => {
+        // The pin is fixed at the center, so a click moves the map under it.
+        map.jumpTo({ center: event.lngLat });
+        onMapClick({
+          latitude: event.lngLat.lat,
+          longitude: event.lngLat.lng,
+        });
+      });
+      this.map = map;
+      onRef(map);
+    } catch (error) {
+      console.error({ feature: 'potholes', error });
+      if (this.mounted) {
+        this.setState({ error: 'The map could not load.' });
+      }
+    }
   };
 
   render() {
-    const {
-      marker,
-      onRef,
-      onMapClick,
-      onCenterChanged,
-      onAutocompleteMounted,
-      onPlacesChanged,
-    } = this.props;
-
+    const { error } = this.state;
+    const { onPlaceSelected } = this.props;
     return (
-      <GoogleMap
-        defaultZoom={16}
-        center={this.state.center}
-        ref={onRef}
-        onClick={event => onMapClick(toLatLng(event.latLng))}
-        onCenterChanged={onCenterChanged}
-        onDragStart={this.handleDragStart}
-        onDragEnd={this.handleDragEnd}
-        options={{
-          mapTypeControl: false,
-          streetViewControl: false,
-          fullscreenControl: false,
-          zoomControl: true,
-          gestureHandling: 'greedy',
-        }}
-      >
-        <Marker position={marker || this.state.center} />
-        <NycAddressAutocomplete
-          onAutocompleteMounted={onAutocompleteMounted}
-          onSearchInputMounted={noop}
-          onPlacesChanged={onPlacesChanged}
-        />
-      </GoogleMap>
+      <div className={s['map-canvas']}>
+        <div className={s['map-view']} ref={this.handleContainer} />
+        <PotholesAddressSearch onSelect={onPlaceSelected} />
+        <div className={s['map-pin']} aria-hidden="true">
+          <svg width="24" height="34" viewBox="0 0 24 34">
+            <path
+              d="M12 1C6.5 1 2 5.5 2 11c0 7.5 10 21 10 21s10-13.5 10-21C22 5.5 17.5 1 12 1zm0 14a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"
+              fill="#d93025"
+              stroke="#fff"
+              strokeWidth="2"
+            />
+          </svg>
+        </div>
+        {error && <p className={s['map-error']}>{error}</p>}
+      </div>
     );
   }
 }
 
-PotholesMapBase.propTypes = {
+PotholesMap.propTypes = {
   center: PropTypes.shape({
-    lat: PropTypes.number.isRequired,
-    lng: PropTypes.number.isRequired,
-  }),
-  marker: PropTypes.shape({
     lat: PropTypes.number.isRequired,
     lng: PropTypes.number.isRequired,
   }),
   onRef: PropTypes.func.isRequired,
   onMapClick: PropTypes.func.isRequired,
-  onCenterChanged: PropTypes.func.isRequired,
   onDragEnd: PropTypes.func.isRequired,
-  onAutocompleteMounted: PropTypes.func.isRequired,
-  onPlacesChanged: PropTypes.func.isRequired,
+  onPlaceSelected: PropTypes.func.isRequired,
 };
 
-PotholesMapBase.defaultProps = {
-  center: DEFAULT_CENTER,
-  marker: null,
+PotholesMap.defaultProps = {
+  center: null,
 };
-
-// recompose@0.26.0 and react-google-maps@9.4.5 (both unmaintained) call
-// the deprecated `React.createFactory()` when the map HOCs are composed
-// below, logging a warning once per page load. React implements
-// `createFactory` as `createElement.bind(null, type)` plus the `.type`
-// property, so reimplement it here without the deprecation warning.
-React.createFactory = type => {
-  const factory = React.createElement.bind(null, type);
-  factory.type = type;
-  return factory;
-};
-
-const PotholesMap = compose(
-  withProps({
-    googleMapURL: `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_API_KEY}&v=3.exp&libraries=geometry,drawing,places`,
-    loadingElement: <div style={{ height: '100%' }} />,
-    containerElement: <div style={{ height: '100%' }} />,
-    mapElement: <div style={{ height: '100%' }} />,
-  }),
-  withScriptjs,
-  withGoogleMap,
-)(PotholesMapBase);
-
-export default PotholesMap;

@@ -78,6 +78,16 @@ const STEP_LABELS = {
 const stepLabel = job =>
   STEP_LABELS[job.step] || STEP_LABELS[job.status] || 'Working';
 
+// Where a date or location came from, in Home's wording.
+const PROVENANCE_LABELS = {
+  default: 'default map location',
+  manual: 'manually set',
+  photo: 'extracted from photo',
+};
+
+const provenanceLabel = provenance =>
+  PROVENANCE_LABELS[provenance] || provenance;
+
 const pad = value => String(value).padStart(2, '0');
 
 const dateToString = date =>
@@ -337,6 +347,7 @@ class Potholes extends React.Component {
 
       photos: [],
       dateDetected: '',
+      dateProvenance: '',
       houseNumber: '',
       street: '',
       borough: '',
@@ -344,6 +355,7 @@ class Potholes extends React.Component {
 
       mapCenter: null,
       mapTouched: false,
+      locationProvenance: '',
       locationAddress: '',
       locationError: null,
       isLocating: false,
@@ -386,6 +398,14 @@ class Potholes extends React.Component {
   handleChange = event => {
     const { name, value } = event.target;
     this.setState({ [name]: value }, this.persistContact);
+  };
+
+  handleDateChange = event => {
+    const { value } = event.target;
+    this.setState({
+      dateDetected: value,
+      dateProvenance: value ? 'manual' : '',
+    });
   };
 
   persistContact = () => {
@@ -678,6 +698,7 @@ class Potholes extends React.Component {
     this.setMapLocation({
       latitude: DEFAULT_MAP_CENTER.lat,
       longitude: DEFAULT_MAP_CENTER.lng,
+      provenance: 'default',
       touch: false,
     });
   };
@@ -687,12 +708,19 @@ class Potholes extends React.Component {
   // turns those into the city's official house number, street, and borough,
   // which is what DOT's form needs. `address` is only a hint for choosing
   // among the city's features; the DOT fields always come from its response.
-  setMapLocation = async ({ latitude, longitude, address, touch = true }) => {
+  setMapLocation = async ({
+    latitude,
+    longitude,
+    address,
+    provenance = 'manual',
+    touch = true,
+  }) => {
     const requestId = this.locationRequestId + 1;
     this.locationRequestId = requestId;
     this.setState({
       mapCenter: { lat: latitude, lng: longitude },
       ...(touch ? { mapTouched: true } : {}),
+      locationProvenance: provenance,
       isLocating: true,
       locationError: null,
       houseNumber: '',
@@ -810,16 +838,16 @@ class Potholes extends React.Component {
         return;
       }
       if (date) {
-        this.setState(state => ({
-          dateDetected:
-            !state.dateDetected || date < state.dateDetected
-              ? date
-              : state.dateDetected,
-        }));
+        this.setState(state => {
+          if (state.dateDetected && date >= state.dateDetected) {
+            return null;
+          }
+          return { dateDetected: date, dateProvenance: 'photo' };
+        });
       }
       if (gps && !this.state.mapTouched) {
         // eslint-disable-next-line no-await-in-loop
-        await this.setMapLocation({ ...gps });
+        await this.setMapLocation({ ...gps, provenance: 'photo' });
       }
     }
   };
@@ -925,11 +953,13 @@ class Potholes extends React.Component {
         {
           photos: [],
           dateDetected: '',
+          dateProvenance: '',
           houseNumber: '',
           street: '',
           borough: '',
           specificLocation: '',
           mapTouched: false,
+          locationProvenance: '',
           locationAddress: '',
           locationError: null,
           isLocating: false,
@@ -1183,6 +1213,7 @@ class Potholes extends React.Component {
     const {
       photos,
       dateDetected,
+      dateProvenance,
       specificLocation,
       FirstName,
       LastName,
@@ -1190,6 +1221,7 @@ class Potholes extends React.Component {
       Phone,
       mapCenter,
       locationAddress,
+      locationProvenance,
       locationError,
       isLocating,
       isSubmitting,
@@ -1251,13 +1283,19 @@ class Potholes extends React.Component {
           <div className={s.field}>
             <label htmlFor="potholes-date">
               Date detected
+              {dateProvenance && (
+                <span className={s.provenance}>
+                  {' '}
+                  ({provenanceLabel(dateProvenance)})
+                </span>
+              )}
               <input
                 id="potholes-date"
                 type="date"
                 name="dateDetected"
                 max={todayString()}
                 value={dateDetected}
-                onChange={this.handleChange}
+                onChange={this.handleDateChange}
                 required
               />
             </label>
@@ -1288,6 +1326,12 @@ class Potholes extends React.Component {
           {!isLocating && locationAddress && (
             <p className={s['location-summary']}>
               DOT location: <strong>{locationAddress}</strong>
+              {locationProvenance && (
+                <span className={s.provenance}>
+                  {' '}
+                  ({provenanceLabel(locationProvenance)})
+                </span>
+              )}
             </p>
           )}
           {!isLocating && locationError && (

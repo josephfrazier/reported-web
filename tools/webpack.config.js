@@ -313,23 +313,25 @@ const config = {
   // Don't attempt to continue if there are any errors.
   bail: !isDebug,
 
-  // exifr's UMD bundle contains a Node-only fallback that dynamically
-  // requires 'http'/'https' (guarded at runtime by `process.versions.node`,
-  // which is always false in the browser). Webpack's parser still flags the
-  // non-literal require() as a critical dependency, so `yarn start` logs
-  // "Critical dependency: the request of a dependency is an expression" on
-  // every (HMR) recompile. Silencing it here, scoped to that file, instead
-  // of switching to exifr's `lite` build, which can't parse the array form
-  // of `exifr.parse()` options that Home.js uses.
+  // Both dependencies emit webpack's "Critical dependency: the request of a
+  // dependency is an expression" warning. Each expression is understood and
+  // never taken, so silence the warning per module rather than globally.
   ignoreWarnings: [
     {
+      // exifr's UMD bundle contains a Node-only fallback that dynamically
+      // requires 'http'/'https' (guarded at runtime by `process.versions.node`,
+      // which is always false in the browser). Webpack's parser still flags
+      // the non-literal require() on every (HMR) recompile. Switching to
+      // exifr's `lite` build instead would not parse the array form of
+      // `exifr.parse()` options that Home.js uses.
       module: /exifr[/\\]dist[/\\]full\.umd\.js/,
       message:
         /Critical dependency: the request of a dependency is an expression/,
     },
     {
-      // MapLibre computes its worker URL at runtime; the page sets the URL
-      // explicitly, so the dynamic expression does not matter.
+      // MapLibre builds its worker URL at runtime with an expression webpack
+      // cannot follow. The pothole map sets the URL explicitly instead
+      // (src/routes/potholes/maplibre.js), so the expression is never used.
       module: /maplibre-gl[/\\]dist[/\\]maplibre-gl\.mjs/,
       message:
         /Critical dependency: the request of a dependency is an expression/,

@@ -487,6 +487,75 @@ describe('geosearchAutocomplete', () => {
         longitude: -74.00907,
       },
     ]);
+    expect(axiosGet).toHaveBeenCalledTimes(1);
+  });
+
+  test('falls back to Photon for businesses the city index lacks', async () => {
+    const axiosGet = jest
+      .spyOn(axios, 'get')
+      .mockResolvedValueOnce({ data: { features: [] } })
+      .mockResolvedValueOnce({
+        data: {
+          features: [
+            {
+              properties: {
+                name: 'Starbucks',
+                housenumber: '304',
+                street: 'Park Avenue South',
+                city: 'New York',
+              },
+              geometry: { coordinates: [-73.9868031, 40.740175] },
+            },
+          ],
+        },
+      });
+
+    const results = await geosearchAutocomplete({
+      text: 'Starbucks',
+      lat: 40.7,
+      long: -74,
+    });
+
+    expect(axiosGet).toHaveBeenNthCalledWith(
+      2,
+      'https://photon.komoot.io/api/',
+      expect.objectContaining({
+        params: expect.objectContaining({
+          q: 'Starbucks',
+          limit: 5,
+          lang: 'en',
+          bbox: '-74.255735,40.496044,-73.700272,40.915256',
+          lat: 40.7,
+          lon: -74,
+        }),
+      }),
+    );
+    expect(results).toEqual([
+      {
+        label: 'Starbucks, 304 Park Avenue South, New York',
+        name: 'Starbucks',
+        housenumber: '304',
+        street: 'Park Avenue South',
+        latitude: 40.740175,
+        longitude: -73.9868031,
+      },
+    ]);
+  });
+
+  test('falls back to Photon when the city geocoder fails', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    const axiosGet = jest
+      .spyOn(axios, 'get')
+      .mockRejectedValueOnce(new Error('city geocoder down'))
+      .mockResolvedValueOnce({ data: { features: [] } });
+
+    await expect(geosearchAutocomplete({ text: '55 Water' })).resolves.toEqual(
+      [],
+    );
+    expect(axiosGet).toHaveBeenCalledTimes(2);
+    expect(consoleError).toHaveBeenCalled();
   });
 
   test('leaves out the focus point when the map has no center', async () => {

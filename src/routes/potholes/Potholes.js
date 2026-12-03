@@ -8,6 +8,7 @@ import CommitFooter from '../../components/CommitFooter.js';
 import {
   BOROUGH_NAMES,
   CHECK_STATUS_URL,
+  DEFAULT_MAP_CENTER,
   JOB_TTL_MS,
   MAX_PHOTOS,
   MAX_PHOTO_BYTES,
@@ -358,11 +359,15 @@ class Potholes extends React.Component {
     this.pollBusy = false;
     this.mapRef = null;
     this.locationRequestId = 0;
+    this.initialLocationRequested = false;
   }
 
   componentDidMount() {
     this.mounted = true;
     this.loadSession();
+    if (this.state.loggedIn) {
+      this.loadInitialLocation();
+    }
   }
 
   componentWillUnmount() {
@@ -408,6 +413,7 @@ class Potholes extends React.Component {
           Phone: data.Phone || state.Phone,
         }),
       }));
+      this.loadInitialLocation();
       await this.loadJobs(data.id);
       return true;
     } catch (error) {
@@ -657,16 +663,36 @@ class Potholes extends React.Component {
     };
   };
 
+  // Resolve the map's starting point on load so the DOT location is visible
+  // before the user moves anything. It does not mark the map as touched, so a
+  // photo's GPS can still replace it.
+  loadInitialLocation = () => {
+    if (
+      this.initialLocationRequested ||
+      this.state.mapTouched ||
+      this.state.locationAddress
+    ) {
+      return;
+    }
+    this.initialLocationRequested = true;
+    this.setMapLocation({
+      latitude: DEFAULT_MAP_CENTER.lat,
+      longitude: DEFAULT_MAP_CENTER.lng,
+      touch: false,
+    });
+  };
+
   // The map is the only location input: a search result, a clicked point, a
   // map drag, or a photo's GPS all give coordinates. The reverse geosearch
   // turns those into the city's official house number, street, and borough,
-  // which is what DOT's form needs.
-  setMapLocation = async ({ latitude, longitude, address }) => {
+  // which is what DOT's form needs. `address` is only a hint for choosing
+  // among the city's features; the DOT fields always come from its response.
+  setMapLocation = async ({ latitude, longitude, address, touch = true }) => {
     const requestId = this.locationRequestId + 1;
     this.locationRequestId = requestId;
     this.setState({
       mapCenter: { lat: latitude, lng: longitude },
-      mapTouched: true,
+      ...(touch ? { mapTouched: true } : {}),
       isLocating: true,
       locationError: null,
       houseNumber: '',
@@ -731,6 +757,9 @@ class Potholes extends React.Component {
     });
   };
 
+  // The autocomplete result only locates the point. DOT's house number,
+  // street, and borough always come from the reverse geosearch below, even
+  // when the suggestion came from Photon rather than the city index.
   handlePlaceSelected = ({ latitude, longitude, name, label }) => {
     // Only send an address-like selection. A venue such as "City Hall" can
     // match the venue itself, which has no house number, while DOT needs a

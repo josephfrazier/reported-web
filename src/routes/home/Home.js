@@ -1262,6 +1262,7 @@ class Home extends React.Component {
       isLocationLocked: false,
       isPreviousSubmissionsOpen: false,
       hasSeenWithholdNotice: false,
+      hasSeenPotholesNotice: false,
       loginSuccessful: false,
     };
 
@@ -2804,6 +2805,12 @@ class Home extends React.Component {
     );
   };
 
+  dismissPotholesNotice = () => {
+    this.setState({ hasSeenPotholesNotice: true }, () =>
+      debouncedSavePersistentStateToCookie(this),
+    );
+  };
+
   // Opens Edit Profile and flash-highlights the withhold field so the
   // notice's "Show me how" button points at it.
   showWithholdField = () => {
@@ -3051,6 +3058,7 @@ class Home extends React.Component {
         withhold_contact_info_from_nypd: false,
         receive_nypd_sr_updates_by_email: false,
         hasSeenWithholdNotice: false,
+        hasSeenPotholesNotice: false,
         submissions: [],
         isEditProfileOpen: false,
         isPreferencesOpen: false,
@@ -3339,6 +3347,38 @@ class Home extends React.Component {
                     )}
                   </div>
                 </div>
+
+                {/* One-time announcement for the pothole flow, until
+                dismissed. Only meaningful when the feature is enabled and
+                the visitor can actually file a report. */}
+                {this.isLoggedIn() &&
+                  this.props.enablePotholes &&
+                  !this.state.hasSeenPotholesNotice && (
+                    <div
+                      role="status"
+                      className={homeStyles['potholes-notice-banner']}
+                    >
+                      <span>
+                        New: you can now report potholes directly to NYC DOT,
+                        with photos and a map.
+                      </span>
+                      <span className={homeStyles['user-actions']}>
+                        <a
+                          href="/potholes"
+                          className={homeStyles['potholes-notice-link']}
+                        >
+                          Report a pothole
+                        </a>
+                        <button
+                          type="button"
+                          className={homeStyles['status-bar-btn']}
+                          onClick={this.dismissPotholesNotice}
+                        >
+                          Dismiss
+                        </button>
+                      </span>
+                    </div>
+                  )}
 
                 {/* One-time notice about the withhold checkbox, until dismissed
                 or the box is checked. Not sticky: the non-production banner
@@ -4729,6 +4769,7 @@ Home.propTypes = {
   showParseServerBanner: PropTypes.bool,
   reviewAppUrl: PropTypes.string,
   reviewAppLabel: PropTypes.string,
+  enablePotholes: PropTypes.bool,
   initialState: PropTypes.object,
 };
 
@@ -4738,6 +4779,7 @@ Home.defaultProps = {
   showParseServerBanner: false,
   reviewAppUrl: undefined,
   reviewAppLabel: undefined,
+  enablePotholes: false,
   initialState: null,
 };
 

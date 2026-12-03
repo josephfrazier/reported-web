@@ -3753,6 +3753,70 @@ describe('Home', () => {
     tree.unmount();
   });
 
+  describe('the pothole announcement', () => {
+    // Already past the other one-time notice, so a "Dismiss" lookup cannot
+    // hit the wrong banner.
+    const loggedIn = {
+      email: 'test@example.com',
+      loginSuccessful: true,
+      hasSeenWithholdNotice: true,
+    };
+
+    const findBanner = tree =>
+      tree.root.findByProps({ className: 'potholes-notice-banner' });
+
+    test('links to the pothole flow until dismissed, then stays gone', async () => {
+      document.cookie = `${HOME_STATE_COOKIE}=; max-age=0; path=/`;
+      const homeRef = React.createRef();
+      let tree;
+      renderer.act(() => {
+        tree = renderHome({
+          initialState: loggedIn,
+          homeRef,
+          enablePotholes: true,
+        });
+      });
+
+      expect(findBanner(tree).findByProps({ href: '/potholes' })).toBeTruthy();
+
+      renderer.act(() => {
+        findBanner(tree).findByProps({ children: 'Dismiss' }).props.onClick();
+      });
+      expect(homeRef.current.state.hasSeenPotholesNotice).toBe(true);
+      expect(() => findBanner(tree)).toThrow();
+
+      // The flag is part of the persistent state, so the dismissal survives
+      // a reload through the state cookie. The save is debounced by 500 ms.
+      await new Promise(resolve => setTimeout(resolve, 600));
+      expect(decodeURIComponent(document.cookie)).toContain(
+        '"hasSeenPotholesNotice":true',
+      );
+
+      tree.unmount();
+      document.cookie = `${HOME_STATE_COOKIE}=; max-age=0; path=/`;
+    });
+
+    test('stays hidden when logged out, disabled, or already dismissed', () => {
+      // Logged out: the flow needs an account.
+      let tree = renderHome({ enablePotholes: true });
+      expect(() => findBanner(tree)).toThrow();
+      tree.unmount();
+
+      // Logged in with the feature off (the default): nothing to announce.
+      tree = renderHome({ initialState: loggedIn });
+      expect(() => findBanner(tree)).toThrow();
+      tree.unmount();
+
+      // Dismissed earlier and restored from the cookie via SSR state.
+      tree = renderHome({
+        enablePotholes: true,
+        initialState: { ...loggedIn, hasSeenPotholesNotice: true },
+      });
+      expect(() => findBanner(tree)).toThrow();
+      tree.unmount();
+    });
+  });
+
   test('shows the withhold notice once, until dismissed or the box is checked', () => {
     const initialState = {
       email: 'test@example.com',

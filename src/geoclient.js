@@ -197,6 +197,7 @@ export async function geosearch({ lat, long, address }) {
 }
 
 const AUTOCOMPLETE_URL = 'https://geosearch.planninglabs.nyc/v2/autocomplete';
+const PHOTON_URL = 'https://photon.komoot.io/api/';
 
 // Keep suggestions inside NYC, like the Google Autocomplete widget did.
 const NYC_BOUNDS = {
@@ -206,10 +207,70 @@ const NYC_BOUNDS = {
   maxLat: 40.915256,
 };
 
+const autocompleteResult = ({ properties, geometry } = {}) => {
+  const feature = properties || {};
+  return {
+    label: feature.label,
+    name: feature.name,
+    housenumber: feature.housenumber,
+    street: feature.street,
+    latitude: geometry?.coordinates?.[1],
+    longitude: geometry?.coordinates?.[0],
+  };
+};
+
+const isUsableAutocompleteResult = result =>
+  Boolean(result.label) &&
+  Number.isFinite(result.latitude) &&
+  Number.isFinite(result.longitude);
+
+// OSM data through Photon. The city's index has addresses, streets, and NYC
+// venues such as City Hall or Times Square, but not commercial businesses;
+// Photon fills that gap. It has no intersection layer either.
+const photonAutocomplete = async ({ text, lat, long }) => {
+  const params = {
+    q: text,
+    limit: 5,
+    lang: 'en',
+    bbox: [
+      NYC_BOUNDS.minLon,
+      NYC_BOUNDS.minLat,
+      NYC_BOUNDS.maxLon,
+      NYC_BOUNDS.maxLat,
+    ].join(','),
+  };
+  if (Number.isFinite(lat) && Number.isFinite(long)) {
+    params.lat = lat;
+    params.lon = long;
+  }
+
+  const { data } = await axios.get(PHOTON_URL, { params, timeout: 5000 });
+
+  return (data.features || [])
+    .map(({ properties, geometry }) => {
+      const feature = properties || {};
+      const houseStreet = [feature.housenumber, feature.street]
+        .filter(Boolean)
+        .join(' ');
+      return {
+        label: [feature.name, houseStreet, feature.city]
+          .filter(Boolean)
+          .join(', '),
+        name: feature.name,
+        housenumber: feature.housenumber,
+        street: feature.street,
+        latitude: geometry?.coordinates?.[1],
+        longitude: geometry?.coordinates?.[0],
+      };
+    })
+    .filter(isUsableAutocompleteResult);
+};
+
 /**
- * Address and venue suggestions for the pothole page. This is the same city
- * geocoder the reverse lookup uses, so the selected point can be canonicalized
- * by DOT's address directory afterward.
+ * Address and venue suggestions for the pothole page. The city geocoder is
+ * the same one the reverse lookup uses, so the selected point can be
+ * canonicalized by DOT's address directory afterward. Fall back to Photon
+ * for the businesses and other OSM places the city index does not carry.
  */
 export async function geosearchAutocomplete({ text, lat, long }) {
   const params = {
@@ -225,24 +286,22 @@ export async function geosearchAutocomplete({ text, lat, long }) {
     params['focus.point.lon'] = long;
   }
 
-  const { data } = await axios.get(AUTOCOMPLETE_URL, { params, timeout: 5000 });
+  let results = [];
+  try {
+    const { data } = await axios.get(AUTOCOMPLETE_URL, {
+      params,
+      timeout: 5000,
+    });
+    results = (data.features || [])
+      .map(autocompleteResult)
+      .filter(isUsableAutocompleteResult);
+  } catch (error) {
+    // A city geocoder outage should not take the search box down with it.
+    console.error({ error });
+  }
 
-  return (data.features || [])
-    .map(({ properties, geometry }) => {
-      const feature = properties || {};
-      return {
-        label: feature.label,
-        name: feature.name,
-        housenumber: feature.housenumber,
-        street: feature.street,
-        latitude: geometry?.coordinates?.[1],
-        longitude: geometry?.coordinates?.[0],
-      };
-    })
-    .filter(
-      result =>
-        Boolean(result.label) &&
-        Number.isFinite(result.latitude) &&
-        Number.isFinite(result.longitude),
-    );
+  if (results.length > 0) {
+    return results;
+  }
+  return photonAutocomplete({ text, lat, long });
 }

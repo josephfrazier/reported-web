@@ -3359,8 +3359,7 @@ class Home extends React.Component {
                       className={homeStyles['potholes-notice-banner']}
                     >
                       <span>
-                        New: you can now report potholes directly to NYC DOT,
-                        with photos and a map.
+                        New: you can now report potholes as well
                       </span>
                       <span className={homeStyles['user-actions']}>
                         <a

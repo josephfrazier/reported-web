@@ -1,9 +1,9 @@
 import React from 'react';
 import PropTypes from 'prop-types';
+import { DEFAULT_MAP_CENTER } from '../../potholes/constants.js';
 import PotholesAddressSearch from './PotholesAddressSearch.js';
 import s from './Potholes.css';
 
-const DEFAULT_CENTER = { lat: 40.7128, lng: -74.006 };
 const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 const CENTER_EPSILON = 1e-9;
 
@@ -66,7 +66,7 @@ export default class PotholesMap extends React.Component {
       const map = new maplibregl.Map({
         container: this.container,
         style: MAP_STYLE_URL,
-        center: toLngLat(center || DEFAULT_CENTER),
+        center: toLngLat(center || DEFAULT_MAP_CENTER),
         zoom: 16,
       });
       map.addControl(

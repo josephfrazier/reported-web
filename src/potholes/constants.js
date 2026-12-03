@@ -11,6 +11,10 @@ export const MAX_PHOTOS = 3;
 export const MAX_PHOTO_BYTES = 20 * 1000 * 1000;
 export const MAX_SPECIFIC_LOCATION_LENGTH = 50;
 
+// Where the map starts before the user picks a location. The page resolves
+// this point on load so the DOT location is visible immediately.
+export const DEFAULT_MAP_CENTER = { lat: 40.7128, lng: -74.006 };
+
 export const BOROUGH_NAMES = {
   1: 'Manhattan',
   2: 'Bronx',

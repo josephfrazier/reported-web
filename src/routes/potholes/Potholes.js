@@ -5,12 +5,19 @@ import exifr from 'exifr/dist/full.umd.js';
 import withStyles from 'isomorphic-style-loader/withStyles';
 import CommitFooter from '../../components/CommitFooter.js';
 import {
+  BOROUGH_NAMES,
+  CHECK_STATUS_URL,
+  JOB_TTL_MS,
+  MAX_PHOTOS,
+  MAX_PHOTO_BYTES,
+  MAX_SPECIFIC_LOCATION_LENGTH,
+  TERMINAL_STATUSES as TERMINAL_STATUS_LIST,
+} from '../../potholes/constants.js';
+import {
   readStoredContact,
   writeStoredContact,
 } from '../../potholes/contactStorage.js';
-import potholeLocationFields, {
-  BOROUGH_NAMES,
-} from '../../potholes/locationFields.js';
+import potholeLocationFields from '../../potholes/locationFields.js';
 import {
   deleteJobPhotosExcept,
   loadJobPhotos,
@@ -20,26 +27,11 @@ import {
 import PotholesMap from './PotholesMap.js';
 import s from './Potholes.css';
 
-const MAX_PHOTOS = 3;
-const MAX_PHOTO_BYTES = 20 * 1000 * 1000;
 const POLL_INTERVAL_MS = 4000;
-// The queue deletes a terminal job, and with it its last screenshot, after
-// `DEFAULT_JOB_TTL_MS` in src/potholes/jobQueue.js.
-const SCREENSHOT_TTL_MS = 15 * 60 * 1000;
 const STORAGE_KEY = 'reportedWebPotholesJobs';
-const CHECK_STATUS_URL =
-  'https://a841-dotvweb01.nyc.gov/Potholeform/ViewController/CheckStatus.aspx';
 
-const TERMINAL_STATUSES = new Set([
-  'done',
-  'ready_to_submit',
-  'captcha_required',
-  'form_rejected',
-  'submitted_unknown',
-  'error',
-  'expired',
-  'interrupted',
-]);
+// The page also marks a job interrupted when the server no longer knows it.
+const TERMINAL_STATUSES = new Set([...TERMINAL_STATUS_LIST, 'interrupted']);
 
 const isTerminal = job => TERMINAL_STATUSES.has(job.status);
 const isActive = job => !isTerminal(job);
@@ -50,7 +42,7 @@ const isActive = job => !isTerminal(job);
 const hasScreenshot = job =>
   Boolean(job.screenshotAt) &&
   job.status !== 'interrupted' &&
-  !(job.finishedAt && Date.now() - Number(job.finishedAt) > SCREENSHOT_TTL_MS);
+  !(job.finishedAt && Date.now() - Number(job.finishedAt) > JOB_TTL_MS);
 
 // From `submitting` onward the final DOT submit may already have been
 // clicked, so a job lost to a server restart must not invite a blind retry.
@@ -1308,7 +1300,7 @@ class Potholes extends React.Component {
                 id="potholes-specific-location"
                 name="specificLocation"
                 type="text"
-                maxLength={50}
+                maxLength={MAX_SPECIFIC_LOCATION_LENGTH}
                 placeholder="Opposite 55 Water Street"
                 value={specificLocation}
                 onChange={this.handleChange}

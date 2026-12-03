@@ -1,16 +1,13 @@
 import crypto from 'crypto';
 
+import {
+  JOB_TTL_MS,
+  TERMINAL_STATUSES as TERMINAL_STATUS_LIST,
+} from './constants.js';
+
 // Statuses that mean the job will not change again. The driver returns one of
 // these, and `expired` is set by the queue itself.
-const TERMINAL_STATUSES = new Set([
-  'done',
-  'ready_to_submit',
-  'captcha_required',
-  'form_rejected',
-  'submitted_unknown',
-  'error',
-  'expired',
-]);
+const TERMINAL_STATUSES = new Set(TERMINAL_STATUS_LIST);
 
 const NY_DAY = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/New_York',
@@ -30,7 +27,6 @@ const httpError = (status, message) => {
   return error;
 };
 
-const DEFAULT_JOB_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_QUEUE_WAIT_MS = 30 * 60 * 1000;
 const DEFAULT_CLEANUP_INTERVAL_MS = 60 * 1000;
 
@@ -50,7 +46,7 @@ export default function createJobQueue({
   releaseUploads,
   maxWaiting = 10,
   dailyLimit = 3,
-  jobTtlMs = DEFAULT_JOB_TTL_MS,
+  jobTtlMs = JOB_TTL_MS,
   queueWaitMs = DEFAULT_QUEUE_WAIT_MS,
   cleanupIntervalMs = DEFAULT_CLEANUP_INTERVAL_MS,
   now = () => Date.now(),

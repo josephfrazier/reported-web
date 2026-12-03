@@ -4,14 +4,13 @@ import { rateLimit } from 'express-rate-limit';
 import { detectFromBuffer } from 'mime-bytes/file-type-detector';
 import { isImage } from '../isImage.js';
 import { attachmentFilePath } from '../attachmentStore.js';
+import { BOROUGH_NAMES, MAX_PHOTOS, MAX_PHOTO_BYTES } from './constants.js';
 
-const MAX_ATTACHMENTS = 3;
-const MAX_ATTACHMENT_BYTES = 20 * 1000 * 1000;
 const MAX_JOB_BODY_BYTES = 200 * 1000; // the fields + photo descriptors only
 const ATTACHMENT_ID_RE = /^[0-9a-f]{64}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const BOROUGHS = new Set([1, 2, 3, 4, 5]);
+const BOROUGHS = new Set(Object.keys(BOROUGH_NAMES).map(Number));
 
 const NY_DAY = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/New_York',
@@ -111,8 +110,8 @@ const validateAttachments = async attachments => {
   if (!Array.isArray(attachments) || attachments.length < 1) {
     throw httpError(400, 'Add at least one photo.');
   }
-  if (attachments.length > MAX_ATTACHMENTS) {
-    throw httpError(400, `Add at most ${MAX_ATTACHMENTS} photos.`);
+  if (attachments.length > MAX_PHOTOS) {
+    throw httpError(400, `Add at most ${MAX_PHOTOS} photos.`);
   }
 
   const seen = new Set();
@@ -141,7 +140,7 @@ const validateAttachments = async attachments => {
         'One of your photos expired. Please re-add it and try again.',
       );
     }
-    if (stat.size > MAX_ATTACHMENT_BYTES) {
+    if (stat.size > MAX_PHOTO_BYTES) {
       throw httpError(400, 'Each photo must be under 20 MB.');
     }
 

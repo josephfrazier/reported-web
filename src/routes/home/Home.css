@@ -248,6 +248,11 @@ input[type='search']::-webkit-search-cancel-button {
   composes: status-bar-btn-primary;
   display: inline-block;
   text-decoration: none;
+
+  /* The page sets font-weight: 100 on html; buttons get 400 from the browser,
+     so the link needs both values to look and measure like one. */
+  font-weight: 400;
+  line-height: normal;
 }
 
 /* Auth Modal */

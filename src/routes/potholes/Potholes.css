@@ -98,6 +98,18 @@
   inset: 0;
 }
 
+.map-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: #f4f4f4;
+  color: #555;
+}
+
 .map-pin {
   position: absolute;
   top: 50%;
@@ -186,6 +198,14 @@
   padding: 10px 12px;
   border-left: 4px solid #1a7f37;
   background: #f2fbf5;
+}
+
+.location-loading {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-left: 4px solid #d8d8d8;
+  background: #f7f7f7;
+  color: #555;
 }
 
 .hint {
@@ -367,6 +387,10 @@
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
   vertical-align: -2px;
+}
+
+.map-loading .spinner {
+  margin-right: 0;
 }
 
 @keyframes spin {

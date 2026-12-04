@@ -1,5 +1,6 @@
 import React from 'react';
 import PropTypes from 'prop-types';
+import geosearchAutocomplete from '../../potholes/autocomplete.js';
 import s from './Potholes.css';
 
 const MIN_QUERY_LENGTH = 3;
@@ -51,19 +52,15 @@ export default class PotholesAddressSearch extends React.Component {
       typeof AbortController === 'undefined' ? null : new AbortController();
     this.controller = controller;
     try {
-      const response = await fetch(
-        `/api/potholes/geosearch?text=${encodeURIComponent(text)}`,
-        { credentials: 'same-origin', signal: controller?.signal },
-      );
-      if (!response.ok) {
-        throw new Error(`Address search failed (${response.status}).`);
-      }
-      const data = await response.json();
+      const results = await geosearchAutocomplete({
+        text,
+        signal: controller?.signal,
+      });
       if (!this.mounted || requestId !== this.requestId) {
         return;
       }
       this.setState({
-        results: data.results || [],
+        results: results || [],
         activeIndex: -1,
         isOpen: true,
       });

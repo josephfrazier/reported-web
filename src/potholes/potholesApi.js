@@ -172,8 +172,7 @@ const validateAttachments = async attachments => {
  *
  * Everything is injected so the handlers can be tested against a bare app:
  * `authenticateRequest` is the session adapter, `queue` is the job queue,
- * `handlePromiseRejection` is the server's error responder, and
- * `autocomplete` answers the address search box.
+ * `handlePromiseRejection` is the server's error responder.
  */
 export default function installPotholesApi(
   app,
@@ -183,20 +182,11 @@ export default function installPotholesApi(
     authenticateRequest,
     handlePromiseRejection,
     unlimitedEmails = [],
-    autocomplete = async () => [],
   },
 ) {
   const jobLimiter = rateLimit({
     windowMs: 60 * 1000,
     limit: 30, // a flood stop; the queue's per-user limits are the real bound
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-  });
-
-  // The search box debounces its own requests; this is only a flood stop.
-  const searchLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    limit: 120,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
   });
@@ -218,32 +208,6 @@ export default function installPotholesApi(
         LastName: user.get('LastName'),
         Phone: user.get('Phone'),
       });
-    } catch (error) {
-      handlePromiseRejection(res)(error);
-    }
-  });
-
-  // Suggestions for the pothole page's address search box. Require a session
-  // so anonymous clients cannot use this server as a proxy for the city's
-  // geocoder.
-  app.get('/api/potholes/geosearch', searchLimiter, async (req, res) => {
-    if (!enabled) {
-      notFound(res);
-      return;
-    }
-    try {
-      await authenticateRequest(req, res)();
-      const text = String(req.query.text || '').trim();
-      if (text.length < 3) {
-        res.json({ results: [] });
-        return;
-      }
-      const results = await autocomplete({
-        text: text.slice(0, 100),
-        lat: Number(req.query.lat),
-        long: Number(req.query.lng),
-      });
-      res.json({ results });
     } catch (error) {
       handlePromiseRejection(res)(error);
     }

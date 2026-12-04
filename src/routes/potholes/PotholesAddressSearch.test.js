@@ -3,10 +3,26 @@ import { act } from 'react-dom/test-utils';
 import ShallowRenderer from 'react-test-renderer/shallow';
 import PotholesAddressSearch from './PotholesAddressSearch.js';
 
+const GEOSEARCH_URL = 'https://geosearch.planninglabs.nyc/v2/autocomplete';
+
+const features = [
+  {
+    properties: {
+      label: '55 WATER STREET, New York, NY, USA',
+      name: '55 WATER STREET',
+      housenumber: '55',
+      street: 'WATER STREET',
+    },
+    geometry: { coordinates: [-74.00907, 40.703236] },
+  },
+];
+
 const results = [
   {
     label: '55 WATER STREET, New York, NY, USA',
     name: '55 WATER STREET',
+    housenumber: '55',
+    street: 'WATER STREET',
     latitude: 40.703236,
     longitude: -74.00907,
   },
@@ -46,8 +62,8 @@ describe('PotholesAddressSearch', () => {
     return fetch;
   };
 
-  test('shows suggestions from the pothole geosearch endpoint', async () => {
-    const fetch = mockFetch({ results });
+  test('shows suggestions from the city geosearch directly', async () => {
+    const fetch = mockFetch({ features });
     const instance = render(jest.fn());
 
     instance.requestId = 1;
@@ -55,16 +71,15 @@ describe('PotholesAddressSearch', () => {
       await instance.search('55 Water', 1);
     });
 
-    expect(fetch).toHaveBeenCalledWith(
-      '/api/potholes/geosearch?text=55%20Water',
-      expect.objectContaining({ credentials: 'same-origin' }),
-    );
+    const [url, options] = fetch.mock.calls[0];
+    expect(String(url).startsWith(`${GEOSEARCH_URL}?`)).toBe(true);
+    expect(options).toEqual(expect.objectContaining({ credentials: 'omit' }));
     expect(instance.state.results).toEqual(results);
     expect(instance.state.isOpen).toBe(true);
   });
 
   test('selects a suggestion with the keyboard', async () => {
-    mockFetch({ results });
+    mockFetch({ features });
     const onSelect = jest.fn();
     const instance = render(onSelect);
 
@@ -86,7 +101,7 @@ describe('PotholesAddressSearch', () => {
   });
 
   test('does not search for fewer than three characters', () => {
-    const fetch = mockFetch({ results });
+    const fetch = mockFetch({ features });
     const instance = render(jest.fn());
 
     act(() => {
@@ -98,7 +113,7 @@ describe('PotholesAddressSearch', () => {
   });
 
   test('ignores a response for an older query', async () => {
-    mockFetch({ results });
+    mockFetch({ features });
     const instance = render(jest.fn());
 
     instance.requestId = 2;

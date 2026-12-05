@@ -1,8 +1,10 @@
 /**
  * @jest-environment node
  */
+import fs from 'fs';
 import express from 'express';
 import {
+  attachmentFilePath,
   attachmentId,
   deleteAttachment,
   writeAttachment,
@@ -13,6 +15,9 @@ const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q6wAAAABJRU5ErkJggg==',
   'base64',
 );
+// A distinct image id for a second attachment. The extra byte changes the
+// content hash; the PNG signature still starts the file.
+const PNG2 = Buffer.concat([PNG, Buffer.from([0])]);
 const TEXT = Buffer.from('this is not an image');
 
 const makeUser = ({
@@ -76,17 +81,21 @@ const postJob = (base, body) =>
 const attachmentDescriptors = ids => ids.map(id => ({ id, name: 'photo.png' }));
 
 let pngId;
+let png2Id;
 let textId;
 
 beforeAll(async () => {
   pngId = attachmentId(PNG);
+  png2Id = attachmentId(PNG2);
   textId = attachmentId(TEXT);
   await writeAttachment(pngId, PNG);
+  await writeAttachment(png2Id, PNG2);
   await writeAttachment(textId, TEXT);
 });
 
 afterAll(async () => {
   await deleteAttachment(pngId);
+  await deleteAttachment(png2Id);
   await deleteAttachment(textId);
 });
 
@@ -244,6 +253,35 @@ describe('potholes API', () => {
     });
     expect(response.status).toBe(400);
     expect((await response.json()).error.message).toMatch(/image/i);
+  });
+
+  test('rejects photos that total more than 20 MB', async () => {
+    const realStat = fs.promises.stat;
+    const stat = jest
+      .spyOn(fs.promises, 'stat')
+      .mockImplementation(async filePath => {
+        if (
+          filePath === attachmentFilePath(pngId) ||
+          filePath === attachmentFilePath(png2Id)
+        ) {
+          return { isFile: () => true, size: 11 * 1000 * 1000 };
+        }
+        return realStat(filePath);
+      });
+    const { base, queue } = await startApp();
+
+    try {
+      const response = await postJob(base, {
+        ...validBody(),
+        attachments: attachmentDescriptors([pngId, png2Id]),
+      });
+
+      expect(response.status).toBe(400);
+      expect((await response.json()).error.message).toMatch(/total/i);
+      expect(queue.createJob).not.toHaveBeenCalled();
+    } finally {
+      stat.mockRestore();
+    }
   });
 
   test('returns a job only to its owner', async () => {

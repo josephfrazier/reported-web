@@ -4,7 +4,12 @@ import { rateLimit } from 'express-rate-limit';
 import { detectFromBuffer } from 'mime-bytes/file-type-detector';
 import { isImage } from '../isImage.js';
 import { attachmentFilePath } from '../attachmentStore.js';
-import { BOROUGH_NAMES, MAX_PHOTOS, MAX_PHOTO_BYTES } from './constants.js';
+import {
+  BOROUGH_NAMES,
+  MAX_PHOTOS,
+  MAX_PHOTO_BYTES,
+  MAX_TOTAL_PHOTO_BYTES,
+} from './constants.js';
 
 const MAX_JOB_BODY_BYTES = 200 * 1000; // the fields + photo descriptors only
 const ATTACHMENT_ID_RE = /^[0-9a-f]{64}$/;
@@ -116,6 +121,7 @@ const validateAttachments = async attachments => {
 
   const seen = new Set();
   const validated = [];
+  let totalBytes = 0;
   for (const attachment of attachments) {
     const id = attachment?.id;
     if (typeof id !== 'string' || !ATTACHMENT_ID_RE.test(id) || seen.has(id)) {
@@ -142,6 +148,10 @@ const validateAttachments = async attachments => {
     }
     if (stat.size > MAX_PHOTO_BYTES) {
       throw httpError(400, 'Each photo must be under 20 MB.');
+    }
+    totalBytes += stat.size;
+    if (totalBytes > MAX_TOTAL_PHOTO_BYTES) {
+      throw httpError(400, 'The photos must total 20 MB or less.');
     }
 
     // The upload is content-addressed and the browser-declared type can lie;

@@ -9,6 +9,8 @@ export const JOB_TTL_MS = 15 * 60 * 1000;
 
 export const MAX_PHOTOS = 3;
 export const MAX_PHOTO_BYTES = 20 * 1000 * 1000;
+// DOT's attachment page caps the whole upload, not just each file.
+export const MAX_TOTAL_PHOTO_BYTES = 20 * 1000 * 1000;
 export const MAX_SPECIFIC_LOCATION_LENGTH = 50;
 
 // Where the map starts before the user picks a location. The page resolves

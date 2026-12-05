@@ -12,6 +12,7 @@ import {
   JOB_TTL_MS,
   MAX_PHOTOS,
   MAX_PHOTO_BYTES,
+  MAX_TOTAL_PHOTO_BYTES,
   MAX_SPECIFIC_LOCATION_LENGTH,
   TERMINAL_STATUSES as TERMINAL_STATUS_LIST,
 } from '../../potholes/constants.js';
@@ -815,15 +816,26 @@ class Potholes extends React.Component {
       return;
     }
 
+    let usedBytes = this.state.photos.reduce(
+      (total, photo) => total + photo.file.size,
+      0,
+    );
+    let photoError = null;
     const accepted = [];
     for (const file of files.slice(0, remaining)) {
       if (!file.type.startsWith('image/')) {
-        this.setSubmitError('Only photos can be added.');
+        photoError = 'Only photos can be added.';
       } else if (file.size > MAX_PHOTO_BYTES) {
-        this.setSubmitError('Each photo must be under 20 MB.');
+        photoError = 'Each photo must be under 20 MB.';
+      } else if (usedBytes + file.size > MAX_TOTAL_PHOTO_BYTES) {
+        photoError = 'The photos must total 20 MB or less.';
       } else {
         accepted.push({ file, previewUrl: URL.createObjectURL(file) });
+        usedBytes += file.size;
       }
+    }
+    if (photoError) {
+      this.setSubmitError(photoError);
     }
     if (accepted.length === 0) {
       return;
@@ -832,7 +844,7 @@ class Potholes extends React.Component {
     this.setState(
       state => ({
         photos: [...state.photos, ...accepted],
-        submitError: null,
+        ...(photoError ? {} : { submitError: null }),
       }),
       () => this.syncPhotoInput(),
     );
@@ -897,6 +909,14 @@ class Potholes extends React.Component {
     if (!email.trim()) missing.push('your email');
     if (missing.length > 0) {
       this.setSubmitError(`Please provide ${missing.join(', ')}.`);
+      return;
+    }
+    const totalBytes = photos.reduce(
+      (total, photo) => total + photo.file.size,
+      0,
+    );
+    if (totalBytes > MAX_TOTAL_PHOTO_BYTES) {
+      this.setSubmitError('The photos must total 20 MB or less.');
       return;
     }
     if (Phone && Phone.replace(/\D/g, '').length !== 10) {
@@ -1262,7 +1282,8 @@ class Potholes extends React.Component {
             <span className={s.hint}>
               Add 1–3 photos. The date comes from the photo&apos;s EXIF data
               when it has any, and so does the location if you haven&apos;t
-              picked one on the map yet. Each photo can be up to 20 MB.
+              picked one on the map yet. Each photo can be up to 20 MB, and all
+              photos must total 20 MB or less.
             </span>
           </div>
           {photos.length > 0 && (

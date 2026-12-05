@@ -5674,8 +5674,8 @@ describe('Home', () => {
 
       // Every row at that place says where it is, shortened the way the Where
       // button shortens the loaded report's address.
-      expect(rowText('T696817C')).toContain('Where: 123 Main St, Manhattan');
-      expect(rowText('LDA8765')).toContain('Where: 123 Main St, Manhattan');
+      expect(rowText('T696817C')).toContain(' — 123 Main St, Manhattan');
+      expect(rowText('LDA8765')).toContain(' — 123 Main St, Manhattan');
 
       // One ALPR request per photo, and one geosearch request for the whole
       // batch: every violation is at the same coordinates, so the memo serves
@@ -5819,8 +5819,8 @@ describe('Home', () => {
         });
 
       // Each row shows its own place, not the loaded row's.
-      expect(rowText('T696817C')).toContain('Where: 1 First St, Manhattan');
-      expect(rowText('LDA8765')).toContain('Where: 1 Second St, Manhattan');
+      expect(rowText('T696817C')).toContain(' — 1 First St, Manhattan');
+      expect(rowText('LDA8765')).toContain(' — 1 Second St, Manhattan');
 
       // The first violation is loaded; lock the address it stands at.
       expect(homeRef.current.state.plate).toBe('T696817C');

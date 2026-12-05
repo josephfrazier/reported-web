@@ -6254,7 +6254,7 @@ class Home extends React.Component {
                       )}{' '}
                       ({violation.photos.length} photo
                       {violation.photos.length === 1 ? '' : 's'})
-                      {address && ` — Where: ${address}`}
+                      {address && ` — ${address}`}
                       {flags.length > 0 && ` — ${flags.join(', ')}`}
                       {/* Only beside a plate. A row with no plate already
                           says "reading plates…", and this says what the wait

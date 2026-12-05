@@ -1653,6 +1653,9 @@ class Home extends React.Component {
     this.plateLabelRef = React.createRef();
     this.loginEmailRef = React.createRef();
     this.signupEmailRef = React.createRef();
+    // The next violation's photos, after a submit: the report is checked
+    // against them, so they go to the top of the page rather than the queue.
+    this.attachmentGridRef = React.createRef();
     this.scrollContainerRef = React.createRef();
     this.submitButtonRef = React.createRef();
   }
@@ -5000,7 +5003,15 @@ class Home extends React.Component {
     const next = leftoverRowIsNew ? leftoverRow : following;
 
     this.loadBatchViolation(batchViolations.indexOf(next));
-    this.scrollPlateFieldsToBottom();
+    if (next) {
+      this.scrollPhotosToTop();
+    } else {
+      this.scrollContainerRef.current?.scrollTo({
+        top: 100,
+        left: 100,
+        behavior: 'smooth',
+      });
+    }
 
     // The next violation is in the form now, so put the caret in the plate
     // field: Enter submits the report from there (the field is inside the
@@ -5009,12 +5020,24 @@ class Home extends React.Component {
     // form, and an empty form has no plate field to focus.
     //
     // The focus asks for no scroll of its own: it would cancel the smooth
-    // scroll the field to the bottom of the page, which is still running.
+    // scroll still running.
     if (next) {
       requestAnimationFrame(() =>
         this.focusPlateField({ preventScroll: true }),
       );
     }
+  };
+
+  // Bring the next violation's photos to the top of the page after a submit.
+  // The queue above them can scroll away; the report is checked against the
+  // photos. It waits for a frame: loading the row renders the grid.
+  scrollPhotosToTop = () => {
+    requestAnimationFrame(() =>
+      this.attachmentGridRef.current?.scrollIntoView?.({
+        block: 'start',
+        behavior: 'smooth',
+      }),
+    );
   };
 
   // Bring the License/Medallion fields to the bottom of the page. Loading a
@@ -5826,7 +5849,10 @@ class Home extends React.Component {
             rest stay in the batch):
           </p>
         )}
-        <div className={homeStyles['attachment-grid']}>
+        <div
+          className={homeStyles['attachment-grid']}
+          ref={this.attachmentGridRef}
+        >
           {photos.map((photo, index) => {
             const { file, name } = photo;
             const attached = attachmentData.includes(file);
@@ -7139,11 +7165,6 @@ class Home extends React.Component {
                         })
                         .then(({ data }) => {
                           const { submission } = data;
-                          this.scrollContainerRef.current?.scrollTo({
-                            top: 100,
-                            left: 100,
-                            behavior: 'smooth',
-                          });
                           console.info(
                             `submitted successfully. Returned data: ${JSON.stringify(
                               data,
@@ -7235,6 +7256,12 @@ class Home extends React.Component {
 
                           if (batchWasActive) {
                             this.advanceBatchAfterSubmit(submittedFiles);
+                          } else {
+                            this.scrollContainerRef.current?.scrollTo({
+                              top: 100,
+                              left: 100,
+                              behavior: 'smooth',
+                            });
                           }
                           // A report filed from the queue says that the next
                           // one is opening. When it was the last, there is

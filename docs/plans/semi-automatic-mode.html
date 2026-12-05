@@ -573,7 +573,7 @@
             <tr><td>Photo with no GPS</td><td>Does not matter — place never groups photos</td></tr>
             <tr><td>Photo with no EXIF time</td><td>Falls back to file last-modified, sorts last</td></tr>
             <tr><td>Photo with no plate read</td><td>Its own violation, flagged for manual entry</td></tr>
-            <tr><td>After Submit</td><td>Auto-advances to the next violation</td></tr>
+            <tr><td>After Submit</td><td>Auto-advances to the next violation and brings its photos to the top of the page</td></tr>
             <tr><td>ALPR concurrency</td><td>Capped at 3 in flight</td></tr>
             <tr><td>Queue controls</td><td>Load any row, delete it, tick two and merge them, or drop a photo on a row to move it; on New violation a one-photo row is copied</td></tr>
             <tr><td>Input</td><td>Every pick, drop and paste feeds the batch; there is no single-violation flow</td></tr>
@@ -1373,10 +1373,10 @@ out: [{ photos[], plate, licenseState, latitude, longitude, createDateMs }]</cod
         grouping and the one-photo copy on the New violation target, and again on 2026-11-23 for
         the first-result plate rule, the deleted-photo skip, and the address lookups behind the
         plate reads, and again on 2026-11-28 for the locked-address warning, and again on
-        2026-12-05 for the queue rows' addresses. Line references are to
-        <code>src/routes/home/Home.js</code> unless another path is given, and are anchors from
-        that commit rather than current ones — the file has moved on since, so check them against
-        the code rather than trusting them.
+        2026-12-05 for the queue rows' addresses and the photo scroll after a submit. Line
+        references are to <code>src/routes/home/Home.js</code> unless another path is given, and
+        are anchors from that commit rather than current ones — the file has moved on since, so
+        check them against the code rather than trusting them.
       </p>
       <p>
         Regenerate by re-reading that file, <code>src/alpr.js</code>,

@@ -5727,6 +5727,38 @@ describe('Home', () => {
       cleanup();
     });
 
+    test('scrolls the next violation photos to the top after a submit', async () => {
+      const photos = [
+        jpeg({ name: 'first.jpg', size: 4 }),
+        jpeg({ name: 'second.jpg', size: 6 }),
+      ];
+
+      exifr.gps.mockResolvedValue({ latitude: 40.7129, longitude: -74.0061 });
+      exifr.parse.mockImplementation(async arrayBuffer => ({
+        CreateDate: new Date(createDatesBySize[arrayBuffer.byteLength]),
+        OffsetTimeDigitized: '-05:00',
+      }));
+
+      const { homeRef, submit, cleanup } = await renderBatchWithFiles(photos);
+
+      // react-test-renderer does not attach refs to host elements, so stand
+      // in for the grid with an element that has a scrollIntoView to spy on.
+      const scrollIntoView = jest.fn();
+      homeRef.current.attachmentGridRef.current = { scrollIntoView };
+
+      await submit();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        block: 'start',
+        behavior: 'smooth',
+      });
+
+      exifr.gps.mockReset();
+      exifr.parse.mockReset();
+      cleanup();
+    });
+
     // The row and the form must name the same plate. The read's first result
     // is the photo's own plate; a box nearer the middle of the frame does not
     // make the other car the subject.
@@ -9082,7 +9114,7 @@ describe('Home', () => {
       const focus = jest.fn();
       homeRef.current.focusPlateField = focus;
       const scroll = jest.fn();
-      homeRef.current.scrollPlateFieldsToBottom = scroll;
+      homeRef.current.scrollPhotosToTop = scroll;
 
       await submit();
       // The caret waits for the frame after the next violation renders.
@@ -9091,8 +9123,8 @@ describe('Home', () => {
       });
 
       expect(focus).toHaveBeenCalledTimes(1);
-      // The field goes to the bottom of the page at the same time, so the
-      // next violation's photos fill the screen above it.
+      // The next violation's photos go to the top of the page, so they fill
+      // the screen rather than the queue.
       expect(scroll).toHaveBeenCalledTimes(1);
 
       exifr.gps.mockReset();

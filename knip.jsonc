@@ -7,7 +7,13 @@
   // same way, by `tools/start.js`, when the dev server starts. The two webpack
   // entries -- `src/client.js` and `src/server.js` -- are found by the webpack
   // plugin, so they need no entry here.
-  "entry": ["tools/*.js", "tools/lib/webpackHotDevClient.js"],
+  // `PotholesMap` loads `src/routes/potholes/maplibre.js` with a dynamic import
+  // so maplibre-gl stays out of the server bundle; knip cannot follow it.
+  "entry": [
+    "tools/*.js",
+    "tools/lib/webpackHotDevClient.js",
+    "src/routes/potholes/maplibre.js"
+  ],
 
   // The application and its build tooling. Left narrow on purpose: the root
   // also holds throwaway scripts, and a report that mixes them in is a report
@@ -47,6 +53,11 @@
     // Loaded with `require()` from the tests, which knip does not read it
     // from.
     "jest-mock-now",
+
+    // Read by `tools/potholes-browser-smoke.js` to find the browser
+    // executable. `playwright-core` is installed by `playwright` at the same
+    // version, so listing it separately could pull in a second copy.
+    "playwright-core",
 
     // Jest's own package, pinned by jest itself. The resolver test reads the
     // copy this tree hoists to check the cache-clearing interface that

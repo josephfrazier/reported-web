@@ -123,4 +123,26 @@ describe('PotholesAddressSearch', () => {
 
     expect(instance.state.results).toEqual([]);
   });
+
+  test('shows an error when both providers fail', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    const fetch = jest.fn(async () => {
+      throw new Error('providers down');
+    });
+    global.fetch = fetch;
+    const instance = render(jest.fn());
+
+    instance.requestId = 1;
+    await act(async () => {
+      await instance.search('55 Water', 1);
+    });
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(instance.state.results).toEqual([]);
+    expect(instance.state.isOpen).toBe(false);
+    expect(instance.state.error).toBe('Could not search for that address.');
+    consoleError.mockRestore();
+  });
 });

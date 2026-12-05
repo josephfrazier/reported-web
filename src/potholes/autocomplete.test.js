@@ -21,6 +21,7 @@ describe('geosearchAutocomplete', () => {
   });
 
   afterEach(() => {
+    jest.useRealTimers();
     global.fetch = originalFetch;
     jest.restoreAllMocks();
   });
@@ -158,5 +159,79 @@ describe('geosearchAutocomplete', () => {
       geosearchAutocomplete({ text: '55 Water', signal: controller.signal }),
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test('aborts an in-flight request', async () => {
+    const controller = new AbortController();
+    let requestSignal;
+    global.fetch.mockImplementationOnce((url, { signal }) => {
+      requestSignal = signal;
+      return new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          const error = new Error('Aborted');
+          error.name = 'AbortError';
+          reject(error);
+        });
+      });
+    });
+
+    const promise = geosearchAutocomplete({
+      text: '55 Water',
+      signal: controller.signal,
+    });
+    expect(requestSignal).toBeDefined();
+    controller.abort();
+
+    await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(requestSignal.aborted).toBe(true);
+  });
+
+  test('times out after five seconds and falls back to Photon', async () => {
+    jest.useFakeTimers();
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    let citySignal;
+    global.fetch
+      .mockImplementationOnce((url, { signal }) => {
+        citySignal = signal;
+        return new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            const error = new Error('Aborted');
+            error.name = 'AbortError';
+            reject(error);
+          });
+        });
+      })
+      .mockResolvedValueOnce(jsonResponse({ features: [] }));
+
+    const promise = geosearchAutocomplete({ text: '55 Water' });
+    expect(citySignal).toBeDefined();
+    await jest.advanceTimersByTimeAsync(5000);
+
+    await expect(promise).resolves.toEqual([]);
+    expect(citySignal.aborted).toBe(true);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    const photonUrl = new URL(global.fetch.mock.calls[1][0]);
+    expect(`${photonUrl.origin}${photonUrl.pathname}`).toBe(PHOTON_URL);
+    const logged = consoleError.mock.calls[0][0];
+    expect(logged.feature).toBe('potholes');
+    expect(logged.error.message).toBe('Autocomplete request timed out.');
+  });
+
+  test('propagates a Photon failure after the city geocoder fails', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    global.fetch
+      .mockRejectedValueOnce(new Error('city geocoder down'))
+      .mockRejectedValueOnce(new Error('photon down'));
+
+    await expect(geosearchAutocomplete({ text: '55 Water' })).rejects.toThrow(
+      'photon down',
+    );
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(consoleError).toHaveBeenCalled();
   });
 });

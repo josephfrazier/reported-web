@@ -86,7 +86,7 @@ export async function solveRecaptchaV3({
   return solveTask({ apiKey, task, pollIntervalMs, timeoutMs });
 }
 
-/** Solve the mailform's visible reCAPTCHA v2 checkbox. */
+/** Solve the attachment-upload page's visible reCAPTCHA v2 checkbox. */
 export async function solveRecaptchaV2({
   apiKey,
   sitekey,

@@ -321,9 +321,9 @@ const uploadAttachments = async (
   ]);
   await page.waitForTimeout(1000);
 
-  // The mailform has three single-file inputs, one per photo, and its own
-  // Submit button: selecting the files does not upload them. It also allows
-  // only one upload per request.
+  // The attachment-upload page has three single-file inputs, one per photo,
+  // and its own Submit button: selecting the files does not upload them. It
+  // also allows only one upload per request.
   const paths = attachments.map(({ tempPath }) => tempPath).slice(0, 3);
   const fileInputs = ['#media1', '#media2', '#media3'].map(selector =>
     page.locator(selector),
@@ -782,8 +782,8 @@ export default async function submitPothole({
         console.error({ feature: 'potholes', jobId, error });
         return false;
       });
-      // The attachment step may have navigated to the mailform page; the
-      // confirmation screenshot captured above is now stale.
+      // The attachment step may have navigated to the attachment-upload page;
+      // the confirmation screenshot captured above is now stale.
       resultScreenshot = (await screenshot()) || resultScreenshot;
     }
 

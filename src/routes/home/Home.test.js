@@ -5379,11 +5379,28 @@ describe('Home', () => {
         return node.props?.alt === plate || namesPlate(node.children, plate);
       };
 
+      // The text a node tree renders, with no element boundaries.
+      const textOf = node => {
+        if (node == null) {
+          return '';
+        }
+        if (typeof node === 'string') {
+          return node;
+        }
+        if (Array.isArray(node)) {
+          return node.map(textOf).join('');
+        }
+        return textOf(node.children);
+      };
+
       // A queue row's description -- the control that loads it.
       const rowDescription = plate =>
         tree.root
           .findAllByType('button')
           .find(({ children }) => namesPlate(children, plate));
+
+      // The words a queue row shows.
+      const rowText = plate => textOf(rowDescription(plate));
 
       // A queue row's merge checkbox, found by the plate its label names.
       const mergeBox = text =>
@@ -5484,6 +5501,7 @@ describe('Home', () => {
         // separate buttons that do not carry the plate. A row whose plate is
         // the read's own shows a crop of the photo in place of the text, so
         // the plate is in that image's alt text there.
+        rowText,
         clickQueueLoad: plate =>
           renderer.act(() => {
             rowDescription(plate).props.onClick();
@@ -5641,6 +5659,7 @@ describe('Home', () => {
         platerecognizerCalls,
         geosearchCalls,
         createDateInputValue,
+        rowText,
         submit,
         cleanup,
       } = await renderBatchWithFiles(photos);
@@ -5652,6 +5671,11 @@ describe('Home', () => {
         ['LDA8765', 1],
         ['K73JAU', 1],
       ]);
+
+      // Every row at that place says where it is, shortened the way the Where
+      // button shortens the loaded report's address.
+      expect(rowText('T696817C')).toContain('Where: 123 Main St, Manhattan');
+      expect(rowText('LDA8765')).toContain('Where: 123 Main St, Manhattan');
 
       // One ALPR request per photo, and one geosearch request for the whole
       // batch: every violation is at the same coordinates, so the memo serves
@@ -5754,13 +5778,17 @@ describe('Home', () => {
         OffsetTimeDigitized: '-05:00',
       }));
 
-      const { homeRef, toastWarn, clickQueueLoad, cleanup } =
+      const { homeRef, toastWarn, clickQueueLoad, rowText, cleanup } =
         await renderBatchWithFiles(photos, {
           addressAt: ({ lat }) => ({
             housenumber: '1',
             street: lat === 40.73 ? 'First St' : 'Second St',
           }),
         });
+
+      // Each row shows its own place, not the loaded row's.
+      expect(rowText('T696817C')).toContain('Where: 1 First St, Manhattan');
+      expect(rowText('LDA8765')).toContain('Where: 1 Second St, Manhattan');
 
       // The first violation is loaded; lock the address it stands at.
       expect(homeRef.current.state.plate).toBe('T696817C');

@@ -526,7 +526,7 @@
       <div><dt>Status</dt><dd>built</dd></div>
       <div><dt>Written</dt><dd>2026-09-23</dd></div>
       <!-- Provenance: 665bfe0f (first-result plate rule), 5e1d368b (deleted-photo skip), 21fea9b3 (address lookups behind the plate reads) -->
-      <div><dt>Revised</dt><dd>2026-11-28</dd></div>
+      <div><dt>Revised</dt><dd>2026-12-05</dd></div>
       <div><dt>Base</dt><dd>ba141241</dd></div>
     </dl>
 
@@ -1114,8 +1114,8 @@ out: [{ photos[], plate, licenseState, latitude, longitude, createDateMs }]</cod
         The rows appear as soon as the batch's dates and places are in — before a single plate is
         read (see <a href="#when-the-rows-appear"><em>When the rows appear</em></a>) — so reporting can start while the rest of the
         photos are still being read. Each row shows its time, its plate or whether it is still
-        being read, its photo count and flags, and clicking a
-        row's own text opens that violation; <strong>Delete</strong> drops a row, and a row's
+        being read, its photo count, its address when the place lookup has one, and flags, and
+        clicking a row's own text opens that violation; <strong>Delete</strong> drops a row, and a row's
         checkbox ticks it for a merge. The plate a row names is the plate the form opens with, and
         the overlay selected in the photo is that same plate. There is no button to walk the queue
         in order, because Submit already advances to the next violation and any row is one click
@@ -1372,9 +1372,11 @@ out: [{ photos[], plate, licenseState, latitude, longitude, createDateMs }]</cod
         what was actually built, again on 2026-11-10, again on 2026-11-22 for the plate-only
         grouping and the one-photo copy on the New violation target, and again on 2026-11-23 for
         the first-result plate rule, the deleted-photo skip, and the address lookups behind the
-        plate reads, and again on 2026-11-28 for the locked-address warning. Line references are to <code>src/routes/home/Home.js</code> unless another
-        path is given, and are anchors from that commit rather than current ones — the file has
-        moved on since, so check them against the code rather than trusting them.
+        plate reads, and again on 2026-11-28 for the locked-address warning, and again on
+        2026-12-05 for the queue rows' addresses. Line references are to
+        <code>src/routes/home/Home.js</code> unless another path is given, and are anchors from
+        that commit rather than current ones — the file has moved on since, so check them against
+        the code rather than trusting them.
       </p>
       <p>
         Regenerate by re-reading that file, <code>src/alpr.js</code>,

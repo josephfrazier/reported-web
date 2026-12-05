@@ -4060,8 +4060,8 @@ class Home extends React.Component {
     }
   };
 
-  // Resolve a violation's coordinates to an address, for the form to show when
-  // the user loads it.
+  // Resolve a violation's coordinates to an address, for the form and the
+  // queue row to show.
   geocodeBatchViolation = async violation => {
     const { latitude, longitude } = violation;
 
@@ -4093,13 +4093,33 @@ class Home extends React.Component {
       // file the other's address under their own coordinates.
       const data = await fetchGeosearchAddress({ latitude, longitude });
       const { properties } = data.features[0];
+      const address = formatGeosearchAddress(properties);
       // A fallback says the city's address directory was unavailable, so the
       // address may change once it answers: show it, but do not keep it.
       if (!data.fellBackToTopResult) {
         this.geosearchAddressCache.set({
           latitude,
           longitude,
-          address: formatGeosearchAddress(properties),
+          address,
+        });
+
+        // The queue's rows read the memo at render time, but a row already on
+        // screen needs a state change to render the address. Give every row
+        // at this place the address the lookup found.
+        this.setState(state => {
+          let changed = false;
+          const batchViolations = state.batchViolations.map(row => {
+            if (
+              row.latitude === latitude &&
+              row.longitude === longitude &&
+              row.address !== address
+            ) {
+              changed = true;
+              return { ...row, address };
+            }
+            return row;
+          });
+          return changed ? { batchViolations } : null;
         });
       }
     } catch (err) {
@@ -4110,6 +4130,25 @@ class Home extends React.Component {
     } finally {
       this.geosearchesInFlight.delete(key);
     }
+  };
+
+  // The short address for a queue row: the row's place, normalized the same
+  // way as the Where button. The batch caches addresses by coordinates, so a
+  // row created after its lookup reads the cache; `row.address` is set when
+  // the lookup finishes for a row already on screen.
+  batchViolationAddress = violation => {
+    if (!hasCoordinates(violation)) {
+      return '';
+    }
+
+    const address =
+      violation.address ||
+      this.geosearchAddressCache.get({
+        latitude: violation.latitude,
+        longitude: violation.longitude,
+      });
+
+    return shortAddress(address) || '';
   };
 
   // Load a violation into the form: its photos become the attachments, and
@@ -6064,6 +6103,8 @@ class Home extends React.Component {
 
                 const isLoaded = index === currentViolationIndex;
 
+                const address = this.batchViolationAddress(violation);
+
                 // A row still waiting on a read says so, rather than looking
                 // like one that read nothing: see `batchRowPlateLabel`. Once
                 // the pass is over, a photo with no `plateRead` is one whose
@@ -6187,6 +6228,7 @@ class Home extends React.Component {
                       )}{' '}
                       ({violation.photos.length} photo
                       {violation.photos.length === 1 ? '' : 's'})
+                      {address && ` — Where: ${address}`}
                       {flags.length > 0 && ` — ${flags.join(', ')}`}
                       {/* Only beside a plate. A row with no plate already
                           says "reading plates…", and this says what the wait

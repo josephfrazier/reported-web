@@ -203,7 +203,7 @@
     "clean": "babel-node tools/run clean",
     "copy": "babel-node tools/run copy",
     "bundle": "babel-node tools/run bundle",
-    "heroku-postbuild": "yarn run build --release && PLAYWRIGHT_BROWSERS_PATH=$PWD/playwright-browsers npx playwright install chromium --only-shell && PLAYWRIGHT_BROWSERS_PATH=$PWD/playwright-browsers node tools/potholes-browser-smoke.js",
+    "heroku-postbuild": "yarn run build --release && if [ \"$ENABLE_POTHOLES\" = \"true\" ]; then PLAYWRIGHT_BROWSERS_PATH=$PWD/playwright-browsers npx playwright install chromium --only-shell && PLAYWRIGHT_BROWSERS_PATH=$PWD/playwright-browsers node tools/potholes-browser-smoke.js; else echo 'ENABLE_POTHOLES is not true; skipping the Playwright browser install and smoke test'; fi",
     "build": "babel-node tools/run build",
     "build-stats": "yarn run build --release --analyse",
     "serve": "babel-node tools/run runServer",

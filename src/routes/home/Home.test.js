@@ -14,9 +14,13 @@ import { act } from 'react-dom/test-utils';
 import renderer from 'react-test-renderer';
 // jsdom doesn't provide the setImmediate global, so use Node's directly.
 import { setImmediate } from 'timers';
+// jsdom doesn't provide TextDecoder either, which a video's reads use to
+// decode the mp4 `©xyz` box. Node's is the implementation browsers have.
+import { TextDecoder } from 'util';
 import StyleContext from 'isomorphic-style-loader/StyleContext';
 import axios from 'axios';
 import exifr from 'exifr/dist/full.umd.js';
+import MP4Box from 'mp4box';
 import { zipSync } from 'fflate';
 import * as blobUtil from 'blob-util';
 import { toast } from 'react-toastify';
@@ -24,7 +28,8 @@ import Modal from 'react-modal';
 import Dropzone from '@josephfrazier/react-dropzone';
 import { MAP } from 'react-google-maps/lib/constants';
 import App from '../../components/App.js';
-import Home, { NycAddressAutocomplete } from './Home.js';
+import NycAddressAutocomplete from '../../components/NycAddressAutocomplete.js';
+import Home from './Home.js';
 import boroughBoundariesFeatureCollection from '../../boroughBoundaries.js';
 import {
   readCachedSubmissions,
@@ -48,8 +53,34 @@ jest.mock('exifr/dist/full.umd.js', () => ({
   default: { gps: jest.fn(), parse: jest.fn() },
 }));
 
+// mp4box reads a video's creation time and location out of real MP4 boxes,
+// which no test here has. A test that wants a video read gives `createFile`
+// an implementation; every other test leaves it returning nothing, which
+// fails the read exactly as junk bytes do.
+jest.mock('mp4box', () => ({
+  __esModule: true,
+  default: { createFile: jest.fn() },
+}));
+
+// timezone-mock's replacement Date parses only a few date formats, and the
+// New York offset helper builds a `MM/DD/YYYY HH:MM:SS` string. Keep the real
+// Date, so anything the mock does not know falls back to it.
+const RealDate = Date;
+
 require('timezone-mock').register('US/Eastern');
+require('timezone-mock').options({
+  fallbackFn: param => new RealDate(param),
+});
 require('jest-mock-now')();
+
+// timezone-mock's replacement Date leaves `toTimeString` out (the package has
+// a TODO for it), and the New York offset helper reads DST switch times with
+// it. The mock keeps the real Date on `d`.
+global.Date.prototype.toTimeString = function toTimeString() {
+  return this.d.toTimeString();
+};
+
+global.TextDecoder = TextDecoder;
 
 const typeofcomplaintValues = [
   'Blocked the bike lane',
@@ -88,7 +119,20 @@ beforeAll(() => {
 const photoBytes = label =>
   Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, ...Buffer.from(label, 'utf8')]);
 
-function renderHome({ initialState, homeRef, ...props } = {}) {
+// A minimal mp4 `ftyp` box, which is enough for the detector in `Home.js` to
+// call the file a video. What the file's boxes say is the mp4box mock's
+// business.
+const videoBytes = () =>
+  Uint8Array.from(
+    Buffer.concat([
+      Buffer.from([0, 0, 0, 0x18]), // box size
+      Buffer.from('ftypisom'), // ftyp + major brand isom
+      Buffer.from([0, 0, 2, 0]),
+      Buffer.from('isomiso2'),
+    ]),
+  );
+
+function renderHome({ initialState, homeRef, createNodeMock, ...props } = {}) {
   let tree;
   // ToastContainer's mount effect updates its own state. Without act, that
   // update lands outside a test render and React warns about it. The act
@@ -109,6 +153,7 @@ function renderHome({ initialState, homeRef, ...props } = {}) {
           />
         </App>
       </StyleContext.Provider>,
+      createNodeMock ? { createNodeMock } : undefined,
     );
   });
   return tree;
@@ -161,6 +206,7 @@ async function renderAndExtract(files) {
   return {
     homeRef,
     settle,
+    consoleError,
     cleanup: () => {
       exifr.gps.mockReset();
       exifr.parse.mockReset();
@@ -259,6 +305,20 @@ async function renderWithPlateReads(files, { platesBySize = {} } = {}) {
 const labelledPhoto = label =>
   new File([photoBytes(label)], `${label}.jpg`, { type: 'image/jpeg' });
 
+// A button inside a toast's content, which is an element tree rather than
+// rendered markup.
+const findToastButton = (element, text) => {
+  if (!element || typeof element !== 'object') {
+    return null;
+  }
+  if (element.type === 'button' && element.props?.children === text) {
+    return element;
+  }
+  const children = element.props?.children;
+  const list = Array.isArray(children) ? children : [children];
+  return list.map(child => findToastButton(child, text)).find(Boolean) || null;
+};
+
 // Stand-in for a text <input> DOM node: reading/writing `value` works, and
 // writing it moves the caret to the end of the field, just like the real thing.
 function createFakeInput({ value, caret }) {
@@ -322,6 +382,18 @@ function renderPlateInput() {
       global.URL.createObjectURL = originalCreateObjectURL;
     },
   };
+}
+
+// The rendered tree keeps every JSX child as its own entry, so a sentence with
+// interpolations in it is not one string in there: the error message serializes
+// as "Could not look up make/model of ", "ABC123", " in", " ", "ON", ",". Join
+// the text back together before asserting on a sentence, the way a reader sees
+// it.
+function renderedText(node) {
+  if (node == null) return '';
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) return node.map(renderedText).join('');
+  return renderedText(node.children);
 }
 
 describe('Home', () => {
@@ -627,6 +699,109 @@ describe('Home', () => {
     global.URL.createObjectURL = originalCreateObjectURL;
   });
 
+  // The Submit button answers a click with the form's submit handler, so the
+  // shortcut clicks the button the form rendered. The button renders only
+  // with a photo attached, and `createNodeMock` gives its ref a stand-in the
+  // test can inspect.
+  function renderSubmitButton({ disabled }) {
+    const submitButtonNode = { disabled, click: jest.fn() };
+    const createNodeMock = element =>
+      element.type === 'button' && element.props.type === 'submit'
+        ? submitButtonNode
+        : null;
+
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+
+    const homeRef = React.createRef();
+    let tree;
+    renderer.act(() => {
+      tree = renderHome({
+        initialState: {
+          email: 'test@example.com',
+          loginSuccessful: true,
+        },
+        homeRef,
+        createNodeMock,
+      });
+    });
+    renderer.act(() => {
+      homeRef.current.setState({
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+      });
+    });
+
+    return {
+      homeRef,
+      submitButtonNode,
+      cleanup: () => {
+        tree.unmount();
+        global.URL.createObjectURL = originalCreateObjectURL;
+      },
+    };
+  }
+
+  test('presses the Submit button on Command-Enter', () => {
+    const { homeRef, submitButtonNode, cleanup } = renderSubmitButton({
+      disabled: false,
+    });
+
+    // Pointing the ref at any other node would make this test pass without
+    // the shortcut reaching the Submit button.
+    expect(homeRef.current.submitButtonRef.current).toBe(submitButtonNode);
+
+    const keydown = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      metaKey: true,
+      cancelable: true,
+    });
+    renderer.act(() => {
+      document.dispatchEvent(keydown);
+    });
+
+    expect(submitButtonNode.click).toHaveBeenCalledTimes(1);
+    // The keypress itself must not also act on the page.
+    expect(keydown.defaultPrevented).toBe(true);
+
+    cleanup();
+  });
+
+  test('does nothing on Command-Enter while Submit is disabled', () => {
+    const { submitButtonNode, cleanup } = renderSubmitButton({
+      disabled: true,
+    });
+
+    const keydown = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      metaKey: true,
+      cancelable: true,
+    });
+    renderer.act(() => {
+      document.dispatchEvent(keydown);
+    });
+
+    expect(submitButtonNode.click).not.toHaveBeenCalled();
+    expect(keydown.defaultPrevented).toBe(false);
+
+    cleanup();
+  });
+
+  test('ignores Enter without the Command key', () => {
+    const { submitButtonNode, cleanup } = renderSubmitButton({
+      disabled: false,
+    });
+
+    renderer.act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    });
+
+    expect(submitButtonNode.click).not.toHaveBeenCalled();
+
+    cleanup();
+  });
+
   test('focuses the map search input once it is in the document', () => {
     jest.useFakeTimers();
     const input = document.createElement('input');
@@ -884,6 +1059,125 @@ describe('Home', () => {
     global.URL.createObjectURL = originalCreateObjectURL;
   });
 
+  test('matches an overlay to a plate typed with whitespace', () => {
+    const initialState = {
+      email: 'test@example.com',
+      loginSuccessful: true,
+    };
+
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+
+    let tree;
+    const homeRef = React.createRef();
+    renderer.act(() => {
+      tree = renderHome({ initialState, homeRef });
+    });
+    renderer.act(() => {
+      homeRef.current.setState({
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+        plateDataByAttachmentName: {
+          'photo.jpg': {
+            results: [
+              {
+                plate: 'ab c123',
+                region: { code: 'us-ny' },
+                box: { xmin: 100, ymin: 200, xmax: 300, ymax: 250 },
+              },
+            ],
+            uploadWidth: 1000,
+            uploadHeight: 500,
+          },
+        },
+      });
+    });
+
+    const overlayFor = () =>
+      tree.root.findByProps({
+        'aria-label': 'Select license plate ABC123',
+      });
+
+    // Neither the reader's spacing nor the user's is part of the plate: the
+    // overlay is labeled with the compact plate, and typing the plate with
+    // spaces selects it.
+    expect(overlayFor().props.children.props.children).toBe('ABC123 (NY)');
+
+    renderer.act(() => {
+      tree.root.findByProps({ name: 'plate' }).props.onChange({
+        target: createFakeInput({ value: 'AB C 123', caret: 8 }),
+      });
+    });
+
+    expect(homeRef.current.state.plate).toBe('ABC123');
+    expect(overlayFor().props.className).toBe(
+      'plate-overlay plate-overlay-selected',
+    );
+
+    tree.unmount();
+    global.URL.createObjectURL = originalCreateObjectURL;
+  });
+
+  test('uses another read of the same plate for the state an overlay selects', () => {
+    const initialState = {
+      email: 'test@example.com',
+      loginSuccessful: true,
+    };
+
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+
+    let tree;
+    const homeRef = React.createRef();
+    renderer.act(() => {
+      tree = renderHome({ initialState, homeRef });
+    });
+    renderer.act(() => {
+      homeRef.current.setState({
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+        plateDataByAttachmentName: {
+          'photo.jpg': {
+            results: [
+              {
+                // The first read of the plate saw no region...
+                plate: 'ab c123',
+                region: {},
+                box: { xmin: 100, ymin: 200, xmax: 300, ymax: 250 },
+              },
+              {
+                // ...but the second read of the same plate did.
+                plate: 'ABC123',
+                region: { code: 'us-nj' },
+                box: { xmin: 400, ymin: 200, xmax: 600, ymax: 250 },
+              },
+            ],
+            uploadWidth: 1000,
+            uploadHeight: 500,
+          },
+        },
+      });
+    });
+
+    const overlays = tree.root.findAllByProps({
+      'aria-label': 'Select license plate ABC123',
+    });
+    expect(overlays).toHaveLength(2);
+    expect(overlays[0].props.children.props.children).toBe('ABC123 (NJ)');
+
+    renderer.act(() => {
+      overlays[0].props.onClick();
+    });
+
+    expect(homeRef.current.state.plate).toBe('ABC123');
+    expect(homeRef.current.state.licenseState).toBe('NJ');
+
+    tree.unmount();
+    global.URL.createObjectURL = originalCreateObjectURL;
+  });
+
   test('renders plate overlays on uploaded videos and selects plate on click', () => {
     const initialState = {
       email: 'test@example.com',
@@ -1081,6 +1375,86 @@ describe('Home', () => {
     global.URL.createObjectURL = originalCreateObjectURL;
   });
 
+  test('treats a stored plate with whitespace as the already-selected plate', () => {
+    jest.useFakeTimers();
+
+    const initialState = {
+      email: 'test@example.com',
+      loginSuccessful: true,
+    };
+
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+
+    const axiosGet = jest.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+    const axiosPost = jest
+      .spyOn(axios, 'post')
+      .mockResolvedValue({ data: { features: [{ properties: {} }] } });
+    const toastWarn = jest.spyOn(toast, 'warn').mockImplementation(() => null);
+
+    let tree;
+    const homeRef = React.createRef();
+    renderer.act(() => {
+      tree = renderHome({ initialState, homeRef });
+    });
+    renderer.act(() => {
+      homeRef.current.setState({
+        // Stored before the field removed whitespace.
+        plate: 'AB C 123',
+        licenseState: 'NY',
+        submissions: [
+          {
+            license: 'ABC123',
+            timeofreport: new Date().toISOString(),
+          },
+        ],
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+        plateDataByAttachmentName: {
+          'photo.jpg': {
+            results: [
+              {
+                plate: 'abc123',
+                region: { code: 'us-ny' },
+                box: { xmin: 100, ymin: 200, xmax: 300, ymax: 250 },
+              },
+            ],
+            image_width: 1000,
+            image_height: 500,
+          },
+        },
+      });
+    });
+    axiosGet.mockClear();
+    axiosPost.mockClear();
+    toastWarn.mockClear();
+
+    const overlay = tree.root.findByProps({
+      'aria-label': 'Select license plate ABC123',
+    });
+    renderer.act(() => {
+      overlay.props.onClick();
+    });
+
+    // The same plate, so the click warns about nothing and looks nothing up;
+    // it only compacts the stored value.
+    expect(toastWarn).not.toHaveBeenCalled();
+    expect(homeRef.current.state.plate).toBe('ABC123');
+
+    renderer.act(() => {
+      jest.advanceTimersByTime(1500);
+    });
+    expect(axiosGet).not.toHaveBeenCalled();
+
+    jest.useRealTimers();
+    axiosGet.mockRestore();
+    axiosPost.mockRestore();
+    toastWarn.mockRestore();
+    tree.unmount();
+    global.URL.createObjectURL = originalCreateObjectURL;
+  });
+
   test('moves the form to the place the newest located photo gave', async () => {
     jest.useFakeTimers();
 
@@ -1151,7 +1525,11 @@ describe('Home', () => {
     exifr.parse.mockImplementation(async buffer => {
       const which = Buffer.from(buffer).toString('utf8');
       return {
-        CreateDate: new Date(which.includes('older') ? 1000 : 3000),
+        CreateDate: new Date(
+          which.includes('older')
+            ? Date.UTC(2016, 0, 1, 12, 0, 1)
+            : Date.UTC(2016, 0, 1, 12, 0, 3),
+        ),
         OffsetTimeDigitized: '+00:00',
       };
     });
@@ -1181,8 +1559,8 @@ describe('Home', () => {
       return {
         CreateDate: new Date(
           which.includes('earlier')
-            ? Date.UTC(2024, 0, 1, 12, 0, 10)
-            : Date.UTC(2024, 0, 1, 12, 0, 40),
+            ? Date.UTC(2016, 0, 1, 12, 0, 10)
+            : Date.UTC(2016, 0, 1, 12, 0, 40),
         ),
         OffsetTimeDigitized: '+00:00',
       };
@@ -1190,9 +1568,642 @@ describe('Home', () => {
 
     const { homeRef, cleanup } = await renderAndExtract([earlier, later]);
 
-    expect(homeRef.current.state.CreateDate).toBe('2024-01-01T12:00:10');
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:10');
 
     cleanup();
+  });
+
+  test("reads a malformed EXIF offset in New York's", async () => {
+    // A camera can write an offset that is not a number. It counts as none,
+    // so the time is read in New York's, the way a picture with no offset is.
+    exifr.parse.mockImplementation(async () => ({
+      CreateDate: new Date(Date.UTC(2016, 0, 1, 12, 0, 10)),
+      OffsetTimeDigitized: 'not-a-number',
+    }));
+
+    const photo = new File([photoBytes('bad-offset')], 'bad-offset.jpg', {
+      type: 'image/jpeg',
+    });
+    const { homeRef, cleanup } = await renderAndExtract([photo]);
+
+    // Noon UTC is 7:00 that morning in New York.
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T07:00:10');
+
+    cleanup();
+  });
+
+  test("takes the form's time from a video's own creation time", async () => {
+    // An MP4 records when it was made and no offset, so the video's time is
+    // read the way a picture's is when the picture records none: in New
+    // York's, where the report is filed. The suite pins now to 2016-11-18,
+    // so a 2016 time is in the past and passes the plausibility check.
+    MP4Box.createFile.mockImplementation(() => ({
+      appendBuffer() {},
+      getInfo: () => ({ created: new Date(Date.UTC(2016, 0, 1, 12, 0, 10)) }),
+      moov: {
+        udta: {
+          '©xyz': { data: Buffer.from('+40.7128-074.0060/') },
+        },
+      },
+    }));
+
+    const video = new File([videoBytes()], 'video.mp4', { type: 'video/mp4' });
+    const { homeRef, cleanup } = await renderAndExtract([video]);
+
+    // Noon UTC is 7:00 that morning in New York.
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T07:00:10');
+
+    MP4Box.createFile.mockReset();
+    cleanup();
+  });
+
+  test("reads a video's time from a ©day box's own zone", async () => {
+    // A camera that writes true UTC in the header can also record the zone
+    // it was in. Without that zone the header is read as New York wall time;
+    // with it the moment is exact. A winter date keeps the offset at one
+    // value, so this test does not depend on the DST lookup.
+    MP4Box.createFile.mockImplementation(() => ({
+      appendBuffer() {},
+      // mp4box reports a header of 22:40:42Z plus its local 1904 epoch.
+      getInfo: () => ({ created: new Date(Date.UTC(2016, 0, 2, 3, 40, 42)) }),
+      moov: {
+        udta: {
+          '©xyz': { data: Buffer.from('+40.7128-074.0060/') },
+          '©day': { data: Buffer.from('2016-01-01T17:40:42-0500') },
+        },
+      },
+    }));
+
+    const video = new File([videoBytes()], 'utc.mp4', { type: 'video/mp4' });
+    const { homeRef, cleanup } = await renderAndExtract([video]);
+
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T17:40:42');
+
+    MP4Box.createFile.mockReset();
+    cleanup();
+  });
+
+  test('ignores a ©day box that records no zone', async () => {
+    // Without a zone, `©day` cannot say whether its clock is UTC or local,
+    // so the header keeps its New York wall clock reading.
+    MP4Box.createFile.mockImplementation(() => ({
+      appendBuffer() {},
+      getInfo: () => ({ created: new Date(Date.UTC(2016, 0, 2, 3, 40, 42)) }),
+      moov: {
+        udta: {
+          '©xyz': { data: Buffer.from('+40.7128-074.0060/') },
+          '©day': { data: Buffer.from('2016-01-01T17:40:42') },
+        },
+      },
+    }));
+
+    const video = new File([videoBytes()], 'no-zone.mp4', {
+      type: 'video/mp4',
+    });
+    const { homeRef, cleanup } = await renderAndExtract([video]);
+
+    // The header's true UTC is read as New York wall time: 22:40:42Z.
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T22:40:42');
+
+    MP4Box.createFile.mockReset();
+    cleanup();
+  });
+
+  test("takes a video's place from a track's GPS box", async () => {
+    // The `©xyz` box lives under the movie's `udta` in most files; some
+    // cameras write it under a track's instead. It is the same reading
+    // either way.
+    MP4Box.createFile.mockImplementation(() => ({
+      appendBuffer() {},
+      getInfo: () => ({ created: new Date(Date.UTC(2016, 0, 1, 12, 0, 10)) }),
+      moov: {
+        udta: {},
+        traks: [{ udta: { '©xyz': { data: Buffer.from('+40.73-074.01/') } } }],
+      },
+    }));
+
+    const video = new File([videoBytes()], 'track.mp4', { type: 'video/mp4' });
+    const { homeRef, cleanup } = await renderAndExtract([video]);
+
+    expect(homeRef.current.state.latitude).toBe(40.73);
+    expect(homeRef.current.state.longitude).toBe(-74.01);
+
+    MP4Box.createFile.mockReset();
+    cleanup();
+  });
+
+  test("keeps a summer video's wall clock across the 1904 epoch's DST gap", async () => {
+    // mp4box reads the header's 1904 epoch in local time, so the Date it
+    // reports carries New York's January offset (five hours); the form then
+    // reads the capture date in July's (four). The hour that difference used
+    // to add must not show: the camera's 12:00:10 stays 12:00:10.
+    //
+    MP4Box.createFile.mockImplementation(() => ({
+      appendBuffer() {},
+      getInfo: () => ({ created: new Date(Date.UTC(2016, 6, 1, 17, 0, 10)) }),
+      moov: {
+        udta: {
+          '©xyz': { data: Buffer.from('+40.7128-074.0060/') },
+        },
+      },
+    }));
+
+    const video = new File([videoBytes()], 'summer.mp4', { type: 'video/mp4' });
+    const { homeRef, cleanup } = await renderAndExtract([video]);
+
+    expect(homeRef.current.state.CreateDate).toBe('2016-07-01T12:00:10');
+
+    MP4Box.createFile.mockReset();
+    cleanup();
+  });
+
+  test("takes a video's time even when it records no place", async () => {
+    // A camera can stamp a creation time without writing a GPS box -- the
+    // Panasonic that made the report's own video does. The two answers are
+    // independent: the missing place must not take the time with it, and one
+    // parse answers both reads.
+    MP4Box.createFile.mockImplementation(() => ({
+      appendBuffer() {},
+      getInfo: () => ({ created: new Date(Date.UTC(2016, 0, 1, 12, 0, 10)) }),
+      moov: { udta: {} },
+    }));
+
+    const video = new File([videoBytes()], 'video.mp4', { type: 'video/mp4' });
+    const { homeRef, cleanup } = await renderAndExtract([video]);
+
+    // Noon UTC is 7:00 that morning in New York.
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T07:00:10');
+    // Nothing moved the place: the video never said where it was.
+    expect(homeRef.current.state.latitude).toBe(40.7128);
+    expect(homeRef.current.state.longitude).toBe(-74.006);
+    expect(MP4Box.createFile).toHaveBeenCalledTimes(1);
+
+    MP4Box.createFile.mockReset();
+    cleanup();
+  });
+
+  test('leaves the form time alone for a video with no creation time', async () => {
+    // A broken or copied file can have no usable header time at all. The form
+    // keeps the time it had, the way a picture without EXIF does.
+    MP4Box.createFile.mockImplementation(() => ({
+      appendBuffer() {},
+      getInfo: () => ({}),
+      moov: { udta: {} },
+    }));
+
+    const video = new File([videoBytes()], 'video.mp4', { type: 'video/mp4' });
+    const { homeRef, cleanup } = await renderAndExtract([video]);
+
+    // The form's time is the suite's pinned now, read in New York time.
+    expect(homeRef.current.state.CreateDate).toBe('2016-11-17T19:00:00');
+
+    MP4Box.createFile.mockReset();
+    cleanup();
+  });
+
+  test('leaves the form time alone for a video stamped with the mp4 epoch', async () => {
+    // A broken or copied file can carry the format's own epoch (1904) in its
+    // header instead of a real time.
+    MP4Box.createFile.mockImplementation(() => ({
+      appendBuffer() {},
+      getInfo: () => ({ created: new Date(Date.UTC(1904, 0, 1)) }),
+      moov: {
+        udta: {
+          '©xyz': { data: Buffer.from('+40.7128-074.0060/') },
+        },
+      },
+    }));
+
+    const video = new File([videoBytes()], 'video.mp4', { type: 'video/mp4' });
+    const { homeRef, cleanup } = await renderAndExtract([video]);
+
+    // The form's time is the suite's pinned now, read in New York time.
+    expect(homeRef.current.state.CreateDate).toBe('2016-11-17T19:00:00');
+
+    MP4Box.createFile.mockReset();
+    cleanup();
+  });
+
+  test('leaves the form time alone for a video stamped in the future', async () => {
+    // The server refuses a report timestamped after now, so a video from the
+    // future must not set it either.
+    MP4Box.createFile.mockImplementation(() => ({
+      appendBuffer() {},
+      getInfo: () => ({ created: new Date(Date.now() + 60 * 60 * 1000) }),
+      moov: {
+        udta: {
+          '©xyz': { data: Buffer.from('+40.7128-074.0060/') },
+        },
+      },
+    }));
+
+    const video = new File([videoBytes()], 'video.mp4', { type: 'video/mp4' });
+    const { homeRef, cleanup } = await renderAndExtract([video]);
+
+    expect(homeRef.current.state.CreateDate).toBe('2016-11-17T19:00:00');
+
+    MP4Box.createFile.mockReset();
+    cleanup();
+  });
+
+  test('leaves the form time alone for a picture stamped with an implausible time', async () => {
+    // EXIF can carry an epoch date or one from a camera whose clock was reset.
+    exifr.parse.mockImplementation(async () => ({
+      CreateDate: new Date(Date.UTC(1970, 0, 1)),
+      OffsetTimeDigitized: '+00:00',
+    }));
+
+    const photo = new File([photoBytes('old')], 'old.jpg', {
+      type: 'image/jpeg',
+    });
+    const { homeRef, cleanup } = await renderAndExtract([photo]);
+
+    expect(homeRef.current.state.CreateDate).toBe('2016-11-17T19:00:00');
+
+    cleanup();
+  });
+
+  test('leaves the form time alone for a picture stamped in the future', async () => {
+    // The server refuses a report timestamped after now, so a picture from a
+    // camera whose clock is ahead must not set it either.
+    exifr.parse.mockImplementation(async () => ({
+      CreateDate: new Date(Date.now() + 60 * 60 * 1000),
+      OffsetTimeDigitized: '+00:00',
+    }));
+
+    const photo = new File([photoBytes('future')], 'future.jpg', {
+      type: 'image/jpeg',
+    });
+    const { homeRef, cleanup } = await renderAndExtract([photo]);
+
+    expect(homeRef.current.state.CreateDate).toBe('2016-11-17T19:00:00');
+
+    cleanup();
+  });
+
+  test('shows a photo’s time and place before its plate read answers', async () => {
+    // The time and place come from the photo itself; the plate read is a
+    // network round trip that the report's own session saw take seconds. The
+    // form used to wait for the plate before showing either.
+    const photo = new File([photoBytes('early')], 'early.jpg', {
+      type: 'image/jpeg',
+    });
+
+    exifr.parse.mockImplementation(async () => ({
+      CreateDate: new Date(Date.UTC(2016, 0, 1, 12, 0, 10)),
+      OffsetTimeDigitized: '+00:00',
+    }));
+    exifr.gps.mockImplementation(async () => ({
+      latitude: 40.73,
+      longitude: -74.01,
+    }));
+
+    let answerPlate;
+    const plateAnswered = new Promise(resolve => {
+      answerPlate = resolve;
+    });
+
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+
+    const axiosGet = jest.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+    const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
+      if (url === '/platerecognizer') {
+        return plateAnswered.then(() => ({
+          data: {
+            results: [
+              {
+                plate: 'T123456C',
+                score: 0.9,
+                box: { xmin: 0, ymin: 0, xmax: 10, ymax: 10 },
+                region: { code: 'us-ny' },
+                candidates: [],
+              },
+            ],
+            uploadWidth: 1000,
+            uploadHeight: 1000,
+          },
+        }));
+      }
+      if (url === '/api/geosearch') {
+        return Promise.resolve({ data: { features: [] } });
+      }
+      if (url === '/api/uploadAttachment') {
+        return Promise.resolve({ data: { id: 'a'.repeat(64) } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    let tree;
+    const homeRef = React.createRef();
+    renderer.act(() => {
+      tree = renderHome({
+        initialState: { email: 'test@example.com', loginSuccessful: true },
+        homeRef,
+      });
+    });
+
+    const settle = () =>
+      renderer.act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 700));
+      });
+
+    await renderer.act(async () => {
+      homeRef.current.handleAttachmentData({ attachmentData: [photo] });
+    });
+    await settle();
+
+    // The photo's own reads have landed; the plate read has not.
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:10');
+    expect(homeRef.current.state.latitude).toBe(40.73);
+    expect(homeRef.current.state.longitude).toBe(-74.01);
+    expect(homeRef.current.state.plate).toBe('');
+
+    // It still fills the field when it answers.
+    renderer.act(() => {
+      answerPlate();
+    });
+    await settle();
+    expect(homeRef.current.state.plate).toBe('T123456C');
+
+    exifr.gps.mockReset();
+    exifr.parse.mockReset();
+    axiosGet.mockRestore();
+    axiosPost.mockRestore();
+    consoleError.mockRestore();
+    global.URL.createObjectURL = originalCreateObjectURL;
+    tree.unmount();
+  });
+
+  test('keeps a failed read handled when a file stops the pass', async () => {
+    // The pass takes every read's rejection with Promise.allSettled, but only
+    // once it has read every photo's bytes. A file the browser cannot read
+    // stops the pass before then, leaving the reads it had already started
+    // unhandled -- the refusals Sentry filed as issues REPORTED-WEB-G, -H
+    // and -J. Jest fails a test that leaves a rejection unhandled, so the
+    // failure this guards against is the test failing outright.
+    const early = new File([photoBytes('early')], 'early.jpg', {
+      type: 'image/jpeg',
+    });
+    const unreadable = new File([photoBytes('unreadable')], 'unreadable.jpg', {
+      type: 'image/jpeg',
+    });
+
+    // The early photo's bytes arrive at once, so its reads refuse while the
+    // unreadable photo is still being read. That read then fails and stops
+    // the pass -- late enough that the early photo's reads exist by then.
+    const readError = new ProgressEvent('error');
+    const readBlob = blobUtil.blobToArrayBuffer;
+    const blobToArrayBuffer = jest
+      .spyOn(blobUtil, 'blobToArrayBuffer')
+      .mockImplementation(attachmentFile => {
+        if (attachmentFile.name === 'unreadable.jpg') {
+          return new Promise((resolve, reject) => {
+            setTimeout(() => reject(readError), 50);
+          });
+        }
+        return readBlob(attachmentFile);
+      });
+
+    // The early photo records no usable time or place.
+    exifr.parse.mockImplementation(async buffer => {
+      if (Buffer.from(buffer).toString('utf8').includes('early')) {
+        throw new Error('no EXIF time');
+      }
+      return {
+        CreateDate: new Date(Date.UTC(2016, 0, 1, 12, 0, 10)),
+        OffsetTimeDigitized: '+00:00',
+      };
+    });
+    exifr.gps.mockImplementation(async buffer =>
+      Buffer.from(buffer).toString('utf8').includes('early')
+        ? { latitude: NaN, longitude: NaN }
+        : { latitude: 40.7, longitude: -73.98 },
+    );
+
+    const { consoleError, cleanup } = await renderAndExtract([
+      early,
+      unreadable,
+    ]);
+
+    // The pass's own failure is reported rather than thrown away.
+    expect(consoleError).toHaveBeenCalledWith(
+      'Could not read the attached files:',
+      readError,
+    );
+
+    blobToArrayBuffer.mockRestore();
+    cleanup();
+  });
+
+  test('keeps a file the browser cannot read from failing the pass unhandled', async () => {
+    // FileReader refuses a read it cannot finish with its error event, which
+    // is what blob-util hands back. React ignores what a setState callback
+    // returns, so the pass's own failure used to surface as an unhandled
+    // rejection (Sentry issue REPORTED-WEB-E) instead of being reported as
+    // an error.
+    const readError = new ProgressEvent('error');
+    const blobToArrayBuffer = jest
+      .spyOn(blobUtil, 'blobToArrayBuffer')
+      .mockRejectedValue(readError);
+
+    const axiosGet = jest.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+    const axiosPost = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    let tree;
+    const homeRef = React.createRef();
+    renderer.act(() => {
+      tree = renderHome({ homeRef });
+    });
+    renderer.act(() => {
+      homeRef.current.setState({ isAlprEnabled: false });
+    });
+
+    const photo = new File([photoBytes('unreadable')], 'unreadable.jpg', {
+      type: 'image/jpeg',
+    });
+
+    await renderer.act(async () => {
+      await homeRef.current.handleAttachmentData({ attachmentData: [photo] });
+    });
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    expect(consoleError).toHaveBeenCalledWith(
+      'Could not read the attached files:',
+      readError,
+    );
+
+    blobToArrayBuffer.mockRestore();
+    axiosGet.mockRestore();
+    axiosPost.mockRestore();
+    consoleError.mockRestore();
+    tree.unmount();
+  });
+
+  test('keeps the plate spinner up until every read answers', async () => {
+    // Two plate reads can overlap -- adding a second photo re-reads the first
+    // as well. The spinner belongs to the set, not to whichever read happens
+    // to finish first.
+    const photos = ['first', 'second'].map(
+      name =>
+        new File([photoBytes(name)], `${name}.jpg`, { type: 'image/jpeg' }),
+    );
+    const sizes = photos.map(photo => photo.size);
+
+    const answerBySize = {};
+    const gatePlateRead = size =>
+      new Promise(resolve => {
+        answerBySize[size] = () =>
+          resolve({
+            data: { results: [], uploadWidth: 1000, uploadHeight: 1000 },
+          });
+      });
+
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+
+    const axiosGet = jest.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+    const axiosPost = jest
+      .spyOn(axios, 'post')
+      .mockImplementation((url, body) => {
+        if (url === '/platerecognizer') {
+          return gatePlateRead(body.get('attachmentFile').size);
+        }
+        return Promise.resolve({ data: { features: [] } });
+      });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    let tree;
+    const homeRef = React.createRef();
+    renderer.act(() => {
+      tree = renderHome({
+        initialState: { email: 'test@example.com', loginSuccessful: true },
+        homeRef,
+      });
+    });
+
+    const settle = () =>
+      renderer.act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      });
+
+    await renderer.act(async () => {
+      homeRef.current.handleAttachmentData({ attachmentData: photos });
+    });
+    await settle();
+    expect(homeRef.current.state.isAlprLoading).toBe(true);
+
+    // The first answer arrives; the second read is still out.
+    renderer.act(() => {
+      answerBySize[sizes[0]]();
+    });
+    await settle();
+    expect(homeRef.current.state.isAlprLoading).toBe(true);
+
+    renderer.act(() => {
+      answerBySize[sizes[1]]();
+    });
+    await settle();
+    expect(homeRef.current.state.isAlprLoading).toBe(false);
+
+    axiosGet.mockRestore();
+    axiosPost.mockRestore();
+    consoleError.mockRestore();
+    global.URL.createObjectURL = originalCreateObjectURL;
+    tree.unmount();
+  });
+
+  test("does not take a removed photo's plate reading", async () => {
+    // A plate read can answer after the photo it belongs to has been
+    // removed. The form has let that reading go, so its answer must not
+    // arrive as if the report still held the photo.
+    const photo = new File([photoBytes('removed')], 'removed.jpg', {
+      type: 'image/jpeg',
+    });
+
+    let answerPlate;
+    const plateAnswered = new Promise(resolve => {
+      answerPlate = resolve;
+    });
+
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+
+    const axiosGet = jest.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+    const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
+      if (url === '/platerecognizer') {
+        return plateAnswered.then(() => ({
+          data: {
+            results: [
+              {
+                plate: 'T123456C',
+                score: 0.9,
+                box: { xmin: 0, ymin: 0, xmax: 10, ymax: 10 },
+                region: { code: 'us-ny' },
+                candidates: [],
+              },
+            ],
+            uploadWidth: 1000,
+            uploadHeight: 1000,
+          },
+        }));
+      }
+      return Promise.resolve({ data: {} });
+    });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    let tree;
+    const homeRef = React.createRef();
+    renderer.act(() => {
+      tree = renderHome({
+        initialState: { email: 'test@example.com', loginSuccessful: true },
+        homeRef,
+      });
+    });
+
+    const settle = () =>
+      renderer.act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 700));
+      });
+
+    await renderer.act(async () => {
+      homeRef.current.handleAttachmentData({ attachmentData: [photo] });
+    });
+    await settle();
+    expect(homeRef.current.state.plate).toBe('');
+
+    // The photo goes before its reading answers.
+    await renderer.act(async () => {
+      homeRef.current.removeAttachment('removed.jpg');
+    });
+    await settle();
+
+    renderer.act(() => {
+      answerPlate();
+    });
+    await settle();
+
+    expect(homeRef.current.state.plate).toBe('');
+    expect(homeRef.current.state.allPlateData).toBeNull();
+    expect(
+      homeRef.current.state.plateDataByAttachmentName['removed.jpg'],
+    ).toBeUndefined();
+
+    axiosGet.mockRestore();
+    axiosPost.mockRestore();
+    consoleError.mockRestore();
+    global.URL.createObjectURL = originalCreateObjectURL;
+    tree.unmount();
   });
 
   // Three photos, each taken ten seconds and a little way from the last, so a
@@ -1219,7 +2230,7 @@ describe('Home', () => {
       const which = Buffer.from(buffer).toString('utf8');
       const name = Object.keys(seconds).find(each => which.includes(each));
       return {
-        CreateDate: new Date(Date.UTC(2024, 0, 1, 12, 0, seconds[name])),
+        CreateDate: new Date(Date.UTC(2016, 0, 1, 12, 0, seconds[name])),
         OffsetTimeDigitized: '+00:00',
       };
     });
@@ -1240,18 +2251,18 @@ describe('Home', () => {
 
     // The submission is as old as its earliest photo, and sits where the last
     // photo that knows where it was was taken.
-    expect(homeRef.current.state.CreateDate).toBe('2024-01-01T12:00:10');
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:10');
     expect(homeRef.current.state.latitude).toBe(40.74);
 
     // Drop the earliest: the time moves onto the one that is left, and the
     // place was already the last photo's.
     await dropPhoto(homeRef, settle, 'early.jpg');
-    expect(homeRef.current.state.CreateDate).toBe('2024-01-01T12:00:20');
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:20');
     expect(homeRef.current.state.latitude).toBe(40.74);
 
     // Drop the last: now the place has to move too.
     await dropPhoto(homeRef, settle, 'late.jpg');
-    expect(homeRef.current.state.CreateDate).toBe('2024-01-01T12:00:20');
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:20');
     expect(homeRef.current.state.latitude).toBe(40.72);
 
     cleanup();
@@ -1277,7 +2288,7 @@ describe('Home', () => {
     expect(homeRef.current.state.latitude).toBe(40.9);
     expect(homeRef.current.state.longitude).toBe(-73.9);
     // The time was still the photos', so it followed them.
-    expect(homeRef.current.state.CreateDate).toBe('2024-01-01T12:00:20');
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:20');
 
     cleanup();
   });
@@ -1347,6 +2358,63 @@ describe('Home', () => {
 
     global.URL.createObjectURL = originalCreateObjectURL;
     global.URL.revokeObjectURL = originalRevokeObjectURL;
+  });
+
+  // The X on a photo takes it out of the report, and the toast holds the whole
+  // form -- attachments, time and place -- for a few seconds.
+  test('takes back a deleted photo', async () => {
+    const toastInfo = jest.spyOn(toast, 'info').mockImplementation(() => null);
+    const { homeRef, settle, cleanup } =
+      await renderAndExtract(threePhotosApart());
+
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:10');
+    expect(homeRef.current.state.latitude).toBe(40.74);
+
+    // The submission is as old as its earliest photo, so the time moves with
+    // it; the undo has to put both the file and the form back.
+    await dropPhoto(homeRef, settle, 'early.jpg');
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:20');
+
+    const undo = findToastButton(toastInfo.mock.calls[0][0], 'Undo');
+    expect(undo).not.toBeNull();
+    renderer.act(() => undo.props.onClick());
+
+    expect(homeRef.current.state.attachmentData.map(file => file.name)).toEqual(
+      ['early.jpg', 'middle.jpg', 'late.jpg'],
+    );
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:10');
+    expect(homeRef.current.state.latitude).toBe(40.74);
+
+    toastInfo.mockRestore();
+    cleanup();
+  });
+
+  test('takes back the last photo, and the form it reset', async () => {
+    const toastInfo = jest.spyOn(toast, 'info').mockImplementation(() => null);
+    const [only] = threePhotosApart();
+    const { homeRef, settle, cleanup } = await renderAndExtract([only]);
+
+    expect(homeRef.current.state.latitude).toBe(40.7);
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:10');
+
+    await dropPhoto(homeRef, settle, 'early.jpg');
+
+    // Nothing is left to take a time or a place from, so the form resets.
+    expect(homeRef.current.state.attachmentData).toEqual([]);
+    expect(homeRef.current.state.plate).toBe('');
+
+    const undo = findToastButton(toastInfo.mock.calls[0][0], 'Undo');
+    expect(undo).not.toBeNull();
+    renderer.act(() => undo.props.onClick());
+
+    expect(homeRef.current.state.attachmentData.map(file => file.name)).toEqual(
+      ['early.jpg'],
+    );
+    expect(homeRef.current.state.latitude).toBe(40.7);
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:10');
+
+    toastInfo.mockRestore();
+    cleanup();
   });
 
   test('takes the plate with the photo that read it', async () => {
@@ -1727,6 +2795,129 @@ describe('Home', () => {
       '123 Main St, Manhattan',
     );
     expect(searches()).toHaveLength(1);
+
+    jest.useRealTimers();
+    axiosGet.mockRestore();
+    axiosPost.mockRestore();
+    consoleError.mockRestore();
+    tree.unmount();
+  });
+
+  test('prefers a geosearch result with a housenumber over a leading venue', async () => {
+    jest.useFakeTimers();
+
+    const axiosGet = jest.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+    const axiosPost = jest.spyOn(axios, 'post').mockResolvedValue({
+      data: {
+        features: [
+          {
+            properties: {
+              street: '72 PRECINCT STATIONHOUSE',
+              borough: 'Brooklyn',
+            },
+          },
+          {
+            properties: {
+              housenumber: '834',
+              street: 'FOURTH AVENUE',
+              borough: 'Brooklyn',
+            },
+          },
+        ],
+      },
+    });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    let tree;
+    const homeRef = React.createRef();
+    renderer.act(() => {
+      tree = renderHome({ homeRef });
+    });
+
+    // A venue name in the address makes every 311 submission for the report
+    // fail at the "Where" step, so the first result with a housenumber wins.
+    renderer.act(() => {
+      homeRef.current.setCoords({
+        latitude: 40.6579,
+        longitude: -74.0009,
+      });
+    });
+    await renderer.act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(homeRef.current.state.formatted_address).toBe(
+      '834 Fourth Avenue, Brooklyn',
+    );
+
+    jest.useRealTimers();
+    axiosGet.mockRestore();
+    axiosPost.mockRestore();
+    consoleError.mockRestore();
+    tree.unmount();
+  });
+
+  test('does not remember an address that fell back to the top result', async () => {
+    jest.useFakeTimers();
+
+    const axiosGet = jest.spyOn(axios, 'get').mockResolvedValue({ data: {} });
+    const axiosPost = jest.spyOn(axios, 'post').mockResolvedValue({
+      data: {
+        features: [
+          {
+            properties: {
+              housenumber: '123',
+              street: 'Main St',
+              borough: 'Manhattan',
+            },
+          },
+        ],
+        // The city's address directory was down, so this is the top result
+        // rather than the canonical address.
+        fellBackToTopResult: true,
+      },
+    });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    let tree;
+    const homeRef = React.createRef();
+    renderer.act(() => {
+      tree = renderHome({ homeRef });
+    });
+
+    const coordinates = { latitude: 40.7129, longitude: -74.0061 };
+    const searches = () =>
+      axiosPost.mock.calls.filter(([url]) => url === '/api/geosearch');
+
+    renderer.act(() => {
+      homeRef.current.setCoords(coordinates);
+    });
+    await renderer.act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    // The address is shown, but it is not the one the address directory stood
+    // behind, so it is not kept.
+    expect(homeRef.current.state.formatted_address).toBe(
+      '123 Main St, Manhattan',
+    );
+    expect(
+      homeRef.current.geosearchAddressCache.get(coordinates),
+    ).toBeUndefined();
+
+    // The same coordinates again ask again, rather than reusing the fallback.
+    renderer.act(() => {
+      homeRef.current.setCoords(coordinates);
+    });
+    await renderer.act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(searches()).toHaveLength(2);
 
     jest.useRealTimers();
     axiosGet.mockRestore();
@@ -2335,6 +3526,158 @@ describe('Home', () => {
     global.URL.createObjectURL = originalCreateObjectURL;
   });
 
+  test('finds the crop for a plate typed with whitespace', () => {
+    const initialState = {
+      email: 'test@example.com',
+      loginSuccessful: true,
+      plate: 'AB C 123',
+    };
+
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+
+    let tree;
+    const homeRef = React.createRef();
+    renderer.act(() => {
+      tree = renderHome({ initialState, homeRef });
+    });
+    renderer.act(() => {
+      homeRef.current.setState({
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+        plateDataByAttachmentName: {
+          'photo.jpg': {
+            results: [
+              {
+                plate: 'ab c123',
+                score: 0.9,
+                box: { xmin: 100, ymin: 100, xmax: 200, ymax: 110 },
+                plateCropDataUrl: 'data:image/jpeg;base64,spaced',
+              },
+            ],
+          },
+        },
+      });
+    });
+
+    const thumbnail = tree.root.findByProps({
+      alt: 'Detected license plate',
+    });
+    expect(thumbnail.props.src).toBe('data:image/jpeg;base64,spaced');
+
+    tree.unmount();
+    global.URL.createObjectURL = originalCreateObjectURL;
+  });
+
+  test('does not highlight an overlay that only read the selected plate as a candidate', () => {
+    const initialState = {
+      email: 'test@example.com',
+      loginSuccessful: true,
+    };
+
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+
+    let tree;
+    const homeRef = React.createRef();
+    renderer.act(() => {
+      tree = renderHome({ initialState, homeRef });
+    });
+    renderer.act(() => {
+      homeRef.current.setState({
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+        plateDataByAttachmentName: {
+          'photo.jpg': {
+            results: [
+              {
+                plate: 'tz77581c',
+                candidates: [{ plate: 't777581c', score: 0.6 }],
+                region: { code: 'us-ny' },
+                box: { xmin: 100, ymin: 200, xmax: 300, ymax: 250 },
+              },
+              {
+                plate: 't777581c',
+                region: { code: 'us-ny' },
+                box: { xmin: 400, ymin: 200, xmax: 600, ymax: 250 },
+              },
+            ],
+            uploadWidth: 1000,
+            uploadHeight: 500,
+          },
+        },
+      });
+    });
+
+    const overlayFor = plate =>
+      tree.root.findByProps({
+        'aria-label': `Select license plate ${plate}`,
+      });
+
+    renderer.act(() => {
+      tree.root.findByProps({ name: 'plate' }).props.onChange({
+        target: createFakeInput({ value: 'T777581C', caret: 7 }),
+      });
+    });
+
+    expect(overlayFor('T777581C').props.className).toBe(
+      'plate-overlay plate-overlay-selected',
+    );
+    expect(overlayFor('TZ77581C').props.className).toBe('plate-overlay');
+    expect(overlayFor('TZ77581C').props.children.props.children).toBe(
+      'TZ77581C (NY)',
+    );
+
+    tree.unmount();
+    global.URL.createObjectURL = originalCreateObjectURL;
+  });
+
+  test('normalizes padded plates when matching a typed plate to a suggestion', () => {
+    const initialState = {
+      email: 'test@example.com',
+      loginSuccessful: true,
+    };
+
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+
+    let tree;
+    const homeRef = React.createRef();
+    renderer.act(() => {
+      tree = renderHome({ initialState, homeRef });
+    });
+    renderer.act(() => {
+      homeRef.current.setState({
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+        allPlateData: {
+          results: [
+            {
+              plate: ' abc123 ',
+              region: { code: 'us-nj' },
+              box: { xmin: 0, ymin: 0, xmax: 10, ymax: 10 },
+            },
+          ],
+        },
+      });
+    });
+
+    renderer.act(() => {
+      tree.root.findByProps({ name: 'plate' }).props.onChange({
+        target: createFakeInput({ value: 'ABC123', caret: 6 }),
+      });
+    });
+
+    expect(homeRef.current.state.plate).toBe('ABC123');
+    expect(homeRef.current.state.licenseState).toBe('NJ');
+
+    tree.unmount();
+    global.URL.createObjectURL = originalCreateObjectURL;
+  });
+
   test('renders Edit Profile UI', () => {
     const initialState = {
       email: 'test@example.com',
@@ -2407,6 +3750,135 @@ describe('Home', () => {
     });
     expect(homeRef.current.state.withhold_contact_info_from_nypd).toBe(false);
 
+    tree.unmount();
+  });
+
+  describe('the pothole announcement', () => {
+    // Already past the other one-time notice, so a "Dismiss" lookup cannot
+    // hit the wrong banner.
+    const loggedIn = {
+      email: 'test@example.com',
+      loginSuccessful: true,
+      hasSeenWithholdNotice: true,
+    };
+
+    const findBanner = tree =>
+      tree.root.findByProps({ className: 'potholes-notice-banner' });
+
+    test('links to the pothole flow until dismissed, then stays gone', async () => {
+      document.cookie = `${HOME_STATE_COOKIE}=; max-age=0; path=/`;
+      const homeRef = React.createRef();
+      let tree;
+      renderer.act(() => {
+        tree = renderHome({
+          initialState: loggedIn,
+          homeRef,
+          enablePotholes: true,
+        });
+      });
+
+      expect(findBanner(tree).findByProps({ href: '/potholes' })).toBeTruthy();
+
+      renderer.act(() => {
+        findBanner(tree).findByProps({ children: 'Dismiss' }).props.onClick();
+      });
+      expect(homeRef.current.state.hasSeenPotholesNotice).toBe(true);
+      expect(() => findBanner(tree)).toThrow();
+
+      // The flag is part of the persistent state, so the dismissal survives
+      // a reload through the state cookie. The save is debounced by 500 ms.
+      await new Promise(resolve => setTimeout(resolve, 600));
+      expect(decodeURIComponent(document.cookie)).toContain(
+        '"hasSeenPotholesNotice":true',
+      );
+
+      tree.unmount();
+      document.cookie = `${HOME_STATE_COOKIE}=; max-age=0; path=/`;
+    });
+
+    test('stays hidden when logged out, disabled, or already dismissed', () => {
+      // Logged out: the flow needs an account.
+      let tree = renderHome({ enablePotholes: true });
+      expect(() => findBanner(tree)).toThrow();
+      tree.unmount();
+
+      // Logged in with the feature off (the default): nothing to announce.
+      tree = renderHome({ initialState: loggedIn });
+      expect(() => findBanner(tree)).toThrow();
+      tree.unmount();
+
+      // Dismissed earlier and restored from the cookie via SSR state.
+      tree = renderHome({
+        enablePotholes: true,
+        initialState: { ...loggedIn, hasSeenPotholesNotice: true },
+      });
+      expect(() => findBanner(tree)).toThrow();
+      tree.unmount();
+    });
+  });
+
+  test('opens the pothole page from the Type dropdown without selecting it', () => {
+    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+    const initialType = typeofcomplaintValues[1];
+    const homeRef = React.createRef();
+    const tree = renderHome({
+      homeRef,
+      enablePotholes: true,
+      initialState: {
+        email: 'test@example.com',
+        loginSuccessful: true,
+        typeofcomplaint: initialType,
+        // The Type dropdown appears once the report has an attachment.
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+      },
+    });
+
+    const select = tree.root.findByProps({ name: 'typeofcomplaint' });
+    const option = tree.root.findByProps({ value: '__report_pothole__' });
+    expect(option.props.children).toBe('Pothole (opens a new tab)');
+
+    const target = {
+      name: 'typeofcomplaint',
+      type: 'select-one',
+      value: '__report_pothole__',
+    };
+    renderer.act(() => {
+      select.props.onChange({ target });
+    });
+
+    expect(open).toHaveBeenCalledWith(
+      '/potholes',
+      '_blank',
+      'noopener,noreferrer',
+    );
+    expect(homeRef.current.state.typeofcomplaint).toBe(initialType);
+    expect(target.value).toBe(initialType);
+
+    open.mockRestore();
+    global.URL.createObjectURL = originalCreateObjectURL;
+    tree.unmount();
+  });
+
+  test('only offers the pothole option when the pothole page is enabled', () => {
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+    const tree = renderHome({
+      initialState: {
+        email: 'test@example.com',
+        loginSuccessful: true,
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+      },
+    });
+    expect(() =>
+      tree.root.findByProps({ value: '__report_pothole__' }),
+    ).toThrow();
+    global.URL.createObjectURL = originalCreateObjectURL;
     tree.unmount();
   });
 
@@ -2739,6 +4211,110 @@ describe('Home', () => {
     tree.unmount();
   });
 
+  test('turns a previous submission back into the form', async () => {
+    localStorage.clear();
+
+    const initialState = {
+      email: 'test@example.com',
+      loginSuccessful: true,
+    };
+
+    const homeRef = React.createRef();
+    const tree = renderHome({ initialState, homeRef });
+
+    const submission = {
+      objectId: 'edited-submission',
+      medallionNo: 'T123456C',
+      license: 'T123456C',
+      state: 'NY',
+      typeofcomplaint: 'Ran a red light or stop sign',
+      reportDescription: 'the report',
+      loc1_address: '1 Main St, New York, NY',
+      latitude1: 40.7,
+      longitude1: -73.9,
+      timeofreport: '2016-01-01T17:00:00.000Z',
+      can_be_shared_publicly: false,
+      withhold_contact_info_from_nypd: true,
+      receive_nypd_sr_updates_by_email: true,
+      testify: true,
+      photoData0: {
+        name: 'photoData0.jpg',
+        url: 'https://files.test/photoData0.jpg',
+      },
+      videoData0: 'https://files.test/videoData0.mp4',
+    };
+
+    renderer.act(() => {
+      homeRef.current.setState({
+        submissions: [submission, { objectId: 'kept-submission' }],
+      });
+    });
+
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+    const axiosGet = jest.spyOn(axios, 'get').mockImplementation(url => {
+      if (String(url).startsWith('https://files.test/')) {
+        return Promise.resolve({
+          data: new Blob(['media'], { type: 'image/jpeg' }),
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
+      if (url === '/api/uploadAttachment') {
+        return Promise.resolve({ data: { id: 'a'.repeat(64) } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    await renderer.act(async () => {
+      await homeRef.current.onEditSubmission(submission);
+    });
+    // The background uploads started by the edit read the files through
+    // jsdom's FileReader, so let them finish before the stubs go away.
+    await renderer.act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+
+    expect(
+      axiosPost.mock.calls.some(
+        ([url, body]) =>
+          url === '/api/deleteSubmission' &&
+          body.objectId === 'edited-submission',
+      ),
+    ).toBe(true);
+    expect(homeRef.current.state.submissions).toEqual([
+      { objectId: 'kept-submission' },
+    ]);
+
+    expect(homeRef.current.state.attachmentData.map(file => file.name)).toEqual(
+      ['photoData0.jpg', 'videoData0.mp4'],
+    );
+    expect(homeRef.current.state.plate).toBe('T123456C');
+    expect(homeRef.current.state.licenseState).toBe('NY');
+    expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:00');
+    expect(homeRef.current.state.latitude).toBe(40.7);
+    expect(homeRef.current.state.longitude).toBe(-73.9);
+    expect(homeRef.current.state.formatted_address).toBe(
+      '1 Main St, New York, NY',
+    );
+    expect(homeRef.current.state.typeofcomplaint).toBe(
+      'Ran a red light or stop sign',
+    );
+    expect(homeRef.current.state.reportDescription).toBe('the report');
+    expect(homeRef.current.state.can_be_shared_publicly).toBe(false);
+    expect(homeRef.current.state.withhold_contact_info_from_nypd).toBe(true);
+    expect(homeRef.current.state.receive_nypd_sr_updates_by_email).toBe(true);
+    expect(homeRef.current.state.testify).toBe(true);
+
+    confirm.mockRestore();
+    axiosGet.mockRestore();
+    axiosPost.mockRestore();
+    global.URL.createObjectURL = originalCreateObjectURL;
+    tree.unmount();
+  });
+
   test('keeps the caret in place when typing a letter into the middle of the plate', () => {
     const { homeRef, plateInput, cleanup } = renderPlateInput();
 
@@ -2790,6 +4366,27 @@ describe('Home', () => {
 
     expect(homeRef.current.state.plate).toBe('ASSZ');
     expect(input.value).toBe('ASSZ');
+    expect(input.selectionStart).toBe(3);
+    expect(input.selectionEnd).toBe(3);
+
+    cleanup();
+  });
+
+  test('removes whitespace from the plate as it is typed', () => {
+    const { homeRef, plateInput, cleanup } = renderPlateInput();
+
+    // The user typed a plate with spaces in it. 311 ignores the spaces, so the
+    // field does too.
+    const input = createFakeInput({ value: 'ab c 123', caret: 4 });
+    renderer.act(() => {
+      plateInput.props.onChange({ target: input });
+    });
+    reRenderControlledInput(input, homeRef.current.state.plate);
+
+    expect(homeRef.current.state.plate).toBe('ABC123');
+    expect(input.value).toBe('ABC123');
+    // The caret stays after the "C", with the space before it gone rather than
+    // moving to the end of the field.
     expect(input.selectionStart).toBe(3);
     expect(input.selectionEnd).toBe(3);
 
@@ -3026,6 +4623,7 @@ describe('Home', () => {
             .find(formEl => typeof formEl.props.onSubmit === 'function');
           return form.findByProps({ type: 'submit' });
         },
+        toastSuccess,
         toastError,
         cleanup: () => {
           tree.unmount();
@@ -3083,6 +4681,136 @@ describe('Home', () => {
       cleanup();
     });
 
+    // The readings are keyed by the photo itself, so a reported photo left in
+    // the map holds its bytes and its plate readings for the life of the page.
+    test("lets go of a submitted photo's reading", async () => {
+      const photo = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
+      const { homeRef, submit, cleanup } = await renderWithFiles({
+        files: [photo],
+      });
+
+      expect(homeRef.current.photoReadings.has(photo)).toBe(true);
+
+      await submit();
+
+      // The report has the photo now, and nothing on the page shows it.
+      expect(homeRef.current.photoReadings.has(photo)).toBe(false);
+
+      cleanup();
+    });
+
+    // Waits out the extraction pass -- real FileReader I/O through the
+    // stubs above -- so a test can see the time a photo gave the form.
+    const settleExtractions = () =>
+      renderer.act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 700));
+      });
+
+    // The report just filed keeps its time; the next report has none of its
+    // own until its photos give one, so it starts at now -- the time a
+    // reloaded page shows. The form used to keep the filed report's time,
+    // and a photo that read no time of its own then left it there.
+    test('starts the next report at now, not at the filed report’s time', async () => {
+      const photo = new File([photoBytes('taken')], 'taken.jpg', {
+        type: 'image/jpeg',
+      });
+      exifr.parse.mockImplementation(async () => ({
+        CreateDate: new Date(Date.UTC(2016, 0, 1, 12, 0, 10)),
+        OffsetTimeDigitized: '+00:00',
+      }));
+
+      const { homeRef, submit, cleanup } = await renderWithFiles({
+        files: [photo],
+      });
+      await settleExtractions();
+
+      // The photo gave the form its time, and the report filed with it.
+      expect(homeRef.current.state.CreateDate).toBe('2016-01-01T12:00:10');
+
+      await submit();
+
+      // The suite pins now to 2016-11-18 00:00 UTC, which is 19:00 the
+      // evening before in New York.
+      expect(homeRef.current.state.CreateDate).toBe('2016-11-17T19:00:00');
+
+      exifr.parse.mockReset();
+      cleanup();
+    });
+
+    // A photo exported without EXIF has no time to give, so the form keeps
+    // the time it has -- which, after a submission, has to be now rather
+    // than the time of the report just filed.
+    test('keeps now when the next report’s photo has no time to give', async () => {
+      const dated = new File([photoBytes('dated')], 'dated.jpg', {
+        type: 'image/jpeg',
+      });
+      exifr.parse.mockImplementation(async () => ({
+        CreateDate: new Date(Date.UTC(2016, 0, 1, 12, 0, 10)),
+        OffsetTimeDigitized: '+00:00',
+      }));
+
+      const { homeRef, submit, cleanup } = await renderWithFiles({
+        files: [dated],
+      });
+      await settleExtractions();
+      await submit();
+
+      exifr.parse.mockImplementation(async () => {
+        throw new Error('no EXIF');
+      });
+      const undated = new File([photoBytes('undated')], 'undated.jpg', {
+        type: 'image/jpeg',
+      });
+      await renderer.act(async () => {
+        await homeRef.current.handleAttachmentData({
+          attachmentData: [undated],
+        });
+      });
+      await settleExtractions();
+
+      expect(homeRef.current.state.CreateDate).toBe('2016-11-17T19:00:00');
+
+      exifr.parse.mockReset();
+      cleanup();
+    });
+
+    // The reset is only the start: a photo that carries a time still gives
+    // the next report that time.
+    test('takes the next report’s time from its own photo', async () => {
+      const first = new File([photoBytes('first')], 'first.jpg', {
+        type: 'image/jpeg',
+      });
+      exifr.parse.mockImplementation(async () => ({
+        CreateDate: new Date(Date.UTC(2016, 0, 1, 12, 0, 10)),
+        OffsetTimeDigitized: '+00:00',
+      }));
+
+      const { homeRef, submit, cleanup } = await renderWithFiles({
+        files: [first],
+      });
+      await settleExtractions();
+      await submit();
+
+      exifr.parse.mockImplementation(async () => ({
+        CreateDate: new Date(Date.UTC(2016, 0, 1, 13, 0, 0)),
+        OffsetTimeDigitized: '+00:00',
+      }));
+      const second = new File([photoBytes('second')], 'second.jpg', {
+        type: 'image/jpeg',
+      });
+      await renderer.act(async () => {
+        await homeRef.current.handleAttachmentData({
+          attachmentData: [second],
+        });
+      });
+      await settleExtractions();
+
+      expect(homeRef.current.state.CreateDate).toBe('2016-01-01T13:00:00');
+
+      exifr.parse.mockReset();
+      cleanup();
+    });
+
     test('submits the pre-uploaded attachment IDs instead of re-sending the files', async () => {
       const photo = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
       const { homeRef, axiosPost, submit, cleanup } = await renderWithFiles({
@@ -3118,6 +4846,45 @@ describe('Home', () => {
       // The success path cleared the submitted files.
       expect(homeRef.current.state.attachmentData).toEqual([]);
 
+      cleanup();
+    });
+
+    // A second report can go through while the last thanks is still on
+    // screen. One thanks at a time is enough.
+    test('shows one thanks toast at a time', async () => {
+      const photo = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
+      const { homeRef, submit, toastSuccess, cleanup } = await renderWithFiles({
+        files: [photo],
+      });
+      const toastIsActive = jest
+        .spyOn(toast, 'isActive')
+        .mockReturnValue(false);
+
+      const submitAnother = async name => {
+        renderer.act(() => {
+          homeRef.current.setState({
+            attachmentData: [new File(['photo'], name, { type: 'image/jpeg' })],
+            latitude: 40.7129,
+            longitude: -74.0061,
+          });
+        });
+        await submit();
+      };
+
+      await submit();
+      expect(toastSuccess).toHaveBeenCalledTimes(1);
+
+      // The next report goes through while that toast is still open.
+      toastIsActive.mockReturnValue(true);
+      await submitAnother('photo2.jpg');
+      expect(toastSuccess).toHaveBeenCalledTimes(1);
+
+      // Once it closes, the next report gets its own.
+      toastIsActive.mockReturnValue(false);
+      await submitAnother('photo3.jpg');
+      expect(toastSuccess).toHaveBeenCalledTimes(2);
+
+      toastIsActive.mockRestore();
       cleanup();
     });
 
@@ -3461,7 +5228,7 @@ describe('Home', () => {
 
     exifr.gps.mockResolvedValue({ latitude: 40.7129, longitude: -74.0061 });
     exifr.parse.mockImplementation(async () => ({
-      CreateDate: new Date(Date.UTC(2024, 0, 1, 12, 0, 0)),
+      CreateDate: new Date(Date.UTC(2016, 0, 1, 12, 0, 0)),
       OffsetTimeDigitized: '+00:00',
     }));
 
@@ -3524,7 +5291,7 @@ describe('Home', () => {
 
     exifr.gps.mockResolvedValue({ latitude: 40.7129, longitude: -74.0061 });
     exifr.parse.mockImplementation(async () => ({
-      CreateDate: new Date(Date.UTC(2024, 0, 1, 12, 0, 0)),
+      CreateDate: new Date(Date.UTC(2016, 0, 1, 12, 0, 0)),
       OffsetTimeDigitized: '+00:00',
     }));
 
@@ -3535,7 +5302,9 @@ describe('Home', () => {
     });
 
     await renderer.act(async () => {
-      await homeRef.current.handleAttachmentInput(null, [[null, zip]]);
+      await homeRef.current.handleAttachmentFileInput({
+        target: { files: [zip], value: '' },
+      });
     });
     // The extraction pass runs from a setState callback through jsdom's
     // FileReader, so it needs real time rather than a microtask.
@@ -3587,7 +5356,7 @@ describe('Home', () => {
 
     exifr.gps.mockResolvedValue({ latitude: 40.7129, longitude: -74.0061 });
     exifr.parse.mockImplementation(async () => ({
-      CreateDate: new Date(Date.UTC(2024, 0, 1, 12, 0, 0)),
+      CreateDate: new Date(Date.UTC(2016, 0, 1, 12, 0, 0)),
       OffsetTimeDigitized: '+00:00',
     }));
 
@@ -4057,18 +5826,6 @@ describe('NycAddressAutocomplete', () => {
   });
 });
 
-// The rendered tree keeps every JSX child as its own entry, so a sentence with
-// interpolations in it is not one string in there: the error message serializes
-// as "Could not look up make/model of ", "ABC123", " in", " ", "ON", ",". Join
-// the text back together before asserting on a sentence, the way a reader sees
-// it.
-function renderedText(node) {
-  if (node == null) return '';
-  if (typeof node === 'string') return node;
-  if (Array.isArray(node)) return node.map(renderedText).join('');
-  return renderedText(node.children);
-}
-
 describe('license state', () => {
   // The form only renders for a logged-in reader with a photo attached.
   function renderForm(initialState = {}) {
@@ -4135,6 +5892,35 @@ describe('license state', () => {
     });
     cleanup();
     axiosGet.mockRestore();
+  });
+
+  // A plate can appear more than once in the reader's results, and only some
+  // of those reads carry a region. The state comes from the read that saw one,
+  // rather than being lost because the first matching read did not.
+  test('takes the state from another read of the typed plate', () => {
+    const { homeRef, plateInput, cleanup } = renderForm();
+
+    renderer.act(() => {
+      homeRef.current.setState({
+        allPlateData: {
+          results: [
+            { plate: 'ab c123', region: {} },
+            { plate: 'ABC 123', region: { code: 'us-nj' } },
+          ],
+        },
+      });
+    });
+
+    renderer.act(() => {
+      plateInput.props.onChange({
+        target: createFakeInput({ value: 'ABC123', caret: 6 }),
+      });
+    });
+
+    expect(homeRef.current.state.plate).toBe('ABC123');
+    expect(homeRef.current.state.licenseState).toBe('NJ');
+
+    cleanup();
   });
 
   // A plate read carries whichever region code the reader saw, and the state
@@ -4325,6 +6111,36 @@ describe('license state', () => {
     warn.mockRestore();
   });
 
+  // A submission stored before the plate field removed whitespace still names
+  // the same plate, so the warning fires for its compact form too.
+  test('warns about a prior submission whose plate was stored with whitespace', async () => {
+    const warn = jest.spyOn(toast, 'warn').mockImplementation(() => {});
+    const day = '2016-11-17T20:00:00';
+    const { plateInput, cleanup } = renderForm({
+      plate: '',
+      CreateDate: day,
+      submissions: [{ license: 'AB C 123', timeofreport: day }],
+    });
+
+    for (const value of ['A', 'AB', 'ABC', 'ABC1', 'ABC12', 'ABC123']) {
+      const input = createFakeInput({ value, caret: value.length });
+      renderer.act(() => {
+        plateInput.props.onChange({ target: input });
+      });
+    }
+
+    expect(warn).not.toHaveBeenCalled();
+
+    await renderer.act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    });
+
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    warn.mockRestore();
+  });
+
   // The state is held and sent as the abbreviation, so it takes whatever case
   // it is typed in, the way the plate field does.
   test('uppercases the state as it is typed', () => {
@@ -4385,6 +6201,253 @@ describe('a locked address', () => {
       chosenPlace.formatted_address,
     );
   };
+
+  // The form renders only for a logged-in user, and the hint lives in it.
+  const loggedIn = { email: 'test@example.com', loginSuccessful: true };
+
+  // The form draws a thumbnail for each attachment, which asks the browser
+  // for an object URL. jsdom has none.
+  const stubObjectUrls = () => {
+    const original = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+    return () => {
+      global.URL.createObjectURL = original;
+    };
+  };
+
+  // A photo the form has read, attached to the report: the lock's hint asks
+  // the same readings unchecking does.
+  const locatedPhoto = ({
+    homeRef,
+    name,
+    latitude,
+    longitude,
+    createDateMs,
+  }) => {
+    const photo = new File(['photo'], name, { type: 'image/jpeg' });
+    homeRef.current.photoReadings.set(photo, {
+      latitude,
+      longitude,
+      createDateMs,
+    });
+    return photo;
+  };
+
+  // The hint names the place unchecking would return to, which is what lets
+  // the user watch a stale fix be replaced by a fresh one.
+  test('shows the address unchecking would return to', async () => {
+    const homeRef = React.createRef();
+    const tree = renderHome({ initialState: loggedIn, homeRef });
+
+    // Let the mount-time geolocation resolve before the user picks a place.
+    await renderer.act(async () => {});
+
+    const restoreObjectUrls = stubObjectUrls();
+    const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
+      if (url === '/api/geosearch') {
+        return Promise.resolve({
+          data: {
+            features: [
+              {
+                properties: {
+                  housenumber: '2',
+                  street: 'Main St',
+                  borough: 'Manhattan',
+                },
+              },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    const photo = locatedPhoto({
+      homeRef,
+      name: 'photo.jpg',
+      latitude: 40.73,
+      longitude: -74.01,
+      createDateMs: 3000,
+    });
+
+    renderer.act(() => {
+      homeRef.current.setState({
+        ...chosenPlace,
+        isLocationLocked: true,
+        attachmentData: [photo],
+      });
+    });
+
+    // The lookup starts from that update; let it answer.
+    await renderer.act(async () => {});
+
+    expect(renderedText(tree.toJSON())).toContain(
+      'Reuse this address (uncheck to return to: 2 Main St, Manhattan)',
+    );
+
+    // The hint goes with the box: unchecked, there is no place to go back to.
+    renderer.act(() => {
+      homeRef.current.handleInputChange({
+        target: { name: 'isLocationLocked', type: 'checkbox', checked: false },
+      });
+    });
+
+    expect(renderedText(tree.toJSON())).not.toContain('uncheck to return to');
+
+    restoreObjectUrls();
+    axiosPost.mockRestore();
+    consoleError.mockRestore();
+    tree.unmount();
+  });
+
+  test('shows no return address when no photo knows a place', async () => {
+    const homeRef = React.createRef();
+    const tree = renderHome({ initialState: loggedIn, homeRef });
+
+    // Let the mount-time geolocation resolve before the user picks a place.
+    await renderer.act(async () => {});
+
+    const restoreObjectUrls = stubObjectUrls();
+    const photo = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
+
+    renderer.act(() => {
+      homeRef.current.setState({
+        ...chosenPlace,
+        isLocationLocked: true,
+        attachmentData: [photo],
+      });
+    });
+
+    await renderer.act(async () => {});
+
+    expect(renderedText(tree.toJSON())).not.toContain('uncheck to return to');
+
+    restoreObjectUrls();
+    tree.unmount();
+  });
+
+  test('shows no return address when the photos give the place already chosen', async () => {
+    const homeRef = React.createRef();
+    const tree = renderHome({ initialState: loggedIn, homeRef });
+
+    // Let the mount-time geolocation resolve before the user picks a place.
+    await renderer.act(async () => {});
+
+    const restoreObjectUrls = stubObjectUrls();
+    const axiosPost = jest
+      .spyOn(axios, 'post')
+      .mockResolvedValue({ data: { features: [] } });
+
+    const photo = locatedPhoto({
+      homeRef,
+      name: 'photo.jpg',
+      latitude: chosenPlace.latitude,
+      longitude: chosenPlace.longitude,
+      createDateMs: 3000,
+    });
+
+    renderer.act(() => {
+      homeRef.current.setState({
+        ...chosenPlace,
+        isLocationLocked: true,
+        attachmentData: [photo],
+      });
+    });
+
+    await renderer.act(async () => {});
+
+    // Unchecking would return to the place the form already holds, so the
+    // label says nothing -- and no address lookup is needed to know that.
+    expect(renderedText(tree.toJSON())).not.toContain('uncheck to return to');
+    expect(
+      axiosPost.mock.calls.filter(([url]) => url === '/api/geosearch'),
+    ).toHaveLength(0);
+
+    restoreObjectUrls();
+    axiosPost.mockRestore();
+    tree.unmount();
+  });
+
+  // The phone's fix catches up with the car: a later photo knows the right
+  // place, and the hint follows it. That is the signal the box was added for.
+  test("changes to a later photo's place as the fix catches up", async () => {
+    const homeRef = React.createRef();
+    const tree = renderHome({ initialState: loggedIn, homeRef });
+
+    // Let the mount-time geolocation resolve before the user picks a place.
+    await renderer.act(async () => {});
+
+    const restoreObjectUrls = stubObjectUrls();
+    const axiosPost = jest
+      .spyOn(axios, 'post')
+      .mockImplementation((url, body) => {
+        if (url === '/api/geosearch') {
+          return Promise.resolve({
+            data: {
+              features: [
+                {
+                  properties: {
+                    housenumber: '1',
+                    street: body.lat === 40.73 ? 'Stale St' : 'Fresh St',
+                    borough: 'Manhattan',
+                  },
+                },
+              ],
+            },
+          });
+        }
+        return Promise.resolve({ data: {} });
+      });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    const stale = locatedPhoto({
+      homeRef,
+      name: 'stale.jpg',
+      latitude: 40.73,
+      longitude: -74.01,
+      createDateMs: 1000,
+    });
+
+    renderer.act(() => {
+      homeRef.current.setState({
+        ...chosenPlace,
+        isLocationLocked: true,
+        attachmentData: [stale],
+      });
+    });
+    await renderer.act(async () => {});
+
+    expect(renderedText(tree.toJSON())).toContain(
+      'uncheck to return to: 1 Stale St, Manhattan',
+    );
+
+    const fresh = locatedPhoto({
+      homeRef,
+      name: 'fresh.jpg',
+      latitude: 40.75,
+      longitude: -73.95,
+      createDateMs: 2000,
+    });
+
+    renderer.act(() => {
+      homeRef.current.setState({ attachmentData: [stale, fresh] });
+    });
+    await renderer.act(async () => {});
+
+    expect(renderedText(tree.toJSON())).toContain(
+      'uncheck to return to: 1 Fresh St, Manhattan',
+    );
+
+    restoreObjectUrls();
+    axiosPost.mockRestore();
+    consoleError.mockRestore();
+    tree.unmount();
+  });
 
   test('keeps the place the user picked when a photo reports another one', () => {
     const homeRef = React.createRef();

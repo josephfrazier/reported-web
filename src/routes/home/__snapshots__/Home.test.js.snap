@@ -109,8 +109,7 @@ exports[`Home hides form fields when logged in with no photos uploaded 1`] = `
             <fieldset
               disabled={false}
             >
-              <div
-                className="_react-file-reader-input"
+              <button
                 onClick={[Function]}
                 style={
                   {
@@ -118,31 +117,21 @@ exports[`Home hides form fields when logged in with no photos uploaded 1`] = `
                     "margin": "1px",
                   }
                 }
+                type="button"
               >
-                <input
-                  accept="image/*,video/*,.zip,application/zip,application/x-zip-compressed"
-                  multiple={true}
-                  onChange={[Function]}
-                  onClick={[Function]}
-                  style={
-                    {
-                      "position": "absolute",
-                      "top": "-9999px",
-                    }
+                Add pictures/videos or a zip file
+              </button>
+              <input
+                accept="image/*,video/*,.zip,application/zip,application/x-zip-compressed"
+                multiple={true}
+                onChange={[Function]}
+                style={
+                  {
+                    "display": "none",
                   }
-                  type="file"
-                />
-                <button
-                  style={
-                    {
-                      "whiteSpace": "wrap",
-                    }
-                  }
-                  type="button"
-                >
-                  Add pictures/videos or a zip file
-                </button>
-              </div>
+                }
+                type="file"
+              />
               <button
                 onClick={[Function]}
                 style={
@@ -636,7 +625,7 @@ exports[`Home renders Edit Profile UI 1`] = `
                   type="checkbox"
                 />
                  
-                I'm willing to testify at a hearing, which can be done by phone.
+                I'm willing to testify at a hearing, which can be done by phone. Selecting this is required if you want cabbies to get fined for their violations, but you likely won't have to testify.
               </label>
               <label
                 htmlFor="can_be_shared_publicly"
@@ -1415,7 +1404,7 @@ exports[`Home renders Sign Up modal UI 1`] = `
                 type="checkbox"
               />
                
-              I'm willing to testify at a hearing, which can be done by phone.
+              I'm willing to testify at a hearing, which can be done by phone. Selecting this is required if you want cabbies to get fined for their violations, but you likely won't have to testify.
             </label>
             <button
               className="auth-submit-btn"
@@ -1885,8 +1874,7 @@ exports[`Home renders submission form and Previous Submissions when logged in wi
             <fieldset
               disabled={false}
             >
-              <div
-                className="_react-file-reader-input"
+              <button
                 onClick={[Function]}
                 style={
                   {
@@ -1894,31 +1882,21 @@ exports[`Home renders submission form and Previous Submissions when logged in wi
                     "margin": "1px",
                   }
                 }
+                type="button"
               >
-                <input
-                  accept="image/*,video/*,.zip,application/zip,application/x-zip-compressed"
-                  multiple={true}
-                  onChange={[Function]}
-                  onClick={[Function]}
-                  style={
-                    {
-                      "position": "absolute",
-                      "top": "-9999px",
-                    }
+                Add pictures/videos or a zip file
+              </button>
+              <input
+                accept="image/*,video/*,.zip,application/zip,application/x-zip-compressed"
+                multiple={true}
+                onChange={[Function]}
+                style={
+                  {
+                    "display": "none",
                   }
-                  type="file"
-                />
-                <button
-                  style={
-                    {
-                      "whiteSpace": "wrap",
-                    }
-                  }
-                  type="button"
-                >
-                  Add pictures/videos or a zip file
-                </button>
-              </div>
+                }
+                type="file"
+              />
               <button
                 onClick={[Function]}
                 style={
@@ -1971,6 +1949,7 @@ exports[`Home renders submission form and Previous Submissions when logged in wi
                     style={
                       {
                         "display": "inline-block",
+                        "isolation": "isolate",
                         "maxWidth": "100%",
                         "position": "relative",
                       }
@@ -2000,6 +1979,7 @@ exports[`Home renders submission form and Previous Submissions when logged in wi
                     </a>
                   </div>
                   <button
+                    aria-label="Delete photo.jpg"
                     onClick={[Function]}
                     style={
                       {
@@ -2015,10 +1995,9 @@ exports[`Home renders submission form and Previous Submissions when logged in wi
                     type="button"
                   >
                     <span
-                      aria-label="Delete photo/video"
-                      role="img"
+                      aria-hidden="true"
                     >
-                      ❌
+                      🗑️
                     </span>
                   </button>
                 </div>
@@ -2764,8 +2743,7 @@ exports[`Home renders with allPlateResults entry missing plate and photos 1`] = 
             <fieldset
               disabled={false}
             >
-              <div
-                className="_react-file-reader-input"
+              <button
                 onClick={[Function]}
                 style={
                   {
@@ -2773,31 +2751,21 @@ exports[`Home renders with allPlateResults entry missing plate and photos 1`] = 
                     "margin": "1px",
                   }
                 }
+                type="button"
               >
-                <input
-                  accept="image/*,video/*,.zip,application/zip,application/x-zip-compressed"
-                  multiple={true}
-                  onChange={[Function]}
-                  onClick={[Function]}
-                  style={
-                    {
-                      "position": "absolute",
-                      "top": "-9999px",
-                    }
+                Add pictures/videos or a zip file
+              </button>
+              <input
+                accept="image/*,video/*,.zip,application/zip,application/x-zip-compressed"
+                multiple={true}
+                onChange={[Function]}
+                style={
+                  {
+                    "display": "none",
                   }
-                  type="file"
-                />
-                <button
-                  style={
-                    {
-                      "whiteSpace": "wrap",
-                    }
-                  }
-                  type="button"
-                >
-                  Add pictures/videos or a zip file
-                </button>
-              </div>
+                }
+                type="file"
+              />
               <button
                 onClick={[Function]}
                 style={
@@ -2850,6 +2818,7 @@ exports[`Home renders with allPlateResults entry missing plate and photos 1`] = 
                     style={
                       {
                         "display": "inline-block",
+                        "isolation": "isolate",
                         "maxWidth": "100%",
                         "position": "relative",
                       }
@@ -2879,6 +2848,7 @@ exports[`Home renders with allPlateResults entry missing plate and photos 1`] = 
                     </a>
                   </div>
                   <button
+                    aria-label="Delete photo.jpg"
                     onClick={[Function]}
                     style={
                       {
@@ -2894,10 +2864,9 @@ exports[`Home renders with allPlateResults entry missing plate and photos 1`] = 
                     type="button"
                   >
                     <span
-                      aria-label="Delete photo/video"
-                      role="img"
+                      aria-hidden="true"
                     >
-                      ❌
+                      🗑️
                     </span>
                   </button>
                 </div>
@@ -3643,8 +3612,7 @@ exports[`Home renders with undefined allPlateResults and photos 1`] = `
             <fieldset
               disabled={false}
             >
-              <div
-                className="_react-file-reader-input"
+              <button
                 onClick={[Function]}
                 style={
                   {
@@ -3652,31 +3620,21 @@ exports[`Home renders with undefined allPlateResults and photos 1`] = `
                     "margin": "1px",
                   }
                 }
+                type="button"
               >
-                <input
-                  accept="image/*,video/*,.zip,application/zip,application/x-zip-compressed"
-                  multiple={true}
-                  onChange={[Function]}
-                  onClick={[Function]}
-                  style={
-                    {
-                      "position": "absolute",
-                      "top": "-9999px",
-                    }
+                Add pictures/videos or a zip file
+              </button>
+              <input
+                accept="image/*,video/*,.zip,application/zip,application/x-zip-compressed"
+                multiple={true}
+                onChange={[Function]}
+                style={
+                  {
+                    "display": "none",
                   }
-                  type="file"
-                />
-                <button
-                  style={
-                    {
-                      "whiteSpace": "wrap",
-                    }
-                  }
-                  type="button"
-                >
-                  Add pictures/videos or a zip file
-                </button>
-              </div>
+                }
+                type="file"
+              />
               <button
                 onClick={[Function]}
                 style={
@@ -3729,6 +3687,7 @@ exports[`Home renders with undefined allPlateResults and photos 1`] = `
                     style={
                       {
                         "display": "inline-block",
+                        "isolation": "isolate",
                         "maxWidth": "100%",
                         "position": "relative",
                       }
@@ -3758,6 +3717,7 @@ exports[`Home renders with undefined allPlateResults and photos 1`] = `
                     </a>
                   </div>
                   <button
+                    aria-label="Delete photo.jpg"
                     onClick={[Function]}
                     style={
                       {
@@ -3773,10 +3733,9 @@ exports[`Home renders with undefined allPlateResults and photos 1`] = `
                     type="button"
                   >
                     <span
-                      aria-label="Delete photo/video"
-                      role="img"
+                      aria-hidden="true"
                     >
-                      ❌
+                      🗑️
                     </span>
                   </button>
                 </div>
@@ -4774,7 +4733,7 @@ exports[`Home shows the email-updates checkbox only while withholding, and sets 
                   type="checkbox"
                 />
                  
-                I'm willing to testify at a hearing, which can be done by phone.
+                I'm willing to testify at a hearing, which can be done by phone. Selecting this is required if you want cabbies to get fined for their violations, but you likely won't have to testify.
               </label>
               <label
                 htmlFor="can_be_shared_publicly"

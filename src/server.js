@@ -26,6 +26,11 @@ import { geosearch } from './geoclient.js';
 import getVehicleType from './getVehicleType.js';
 import srlookup from './srlookup.js';
 import getSubmissionsWithTasks from './getSubmissionsWithTasks.js';
+import getPublicSubmission, {
+  caseIdsForSubmissions,
+  PUBLIC_SUBMISSION_FIELDS,
+  publicSubmissionJson,
+} from './getPublicSubmission.js';
 import deleteSubmission from './deleteSubmission.js';
 import createSubmission from './createSubmission.js';
 import uploadAttachment from './uploadAttachment.js';
@@ -60,6 +65,10 @@ import config from './config.js';
 import readLicenseViaALPR from './alpr.js';
 import getReviewAppSource from './getReviewAppSource.js';
 import { relayEnvelope } from './sentryTunnel.js';
+import requestLogging from './requestLogging.js';
+import createJobQueue from './potholes/jobQueue.js';
+import installPotholesApi from './potholes/potholesApi.js';
+import submitPothole from './potholes/submitPothole.js';
 
 // `process.env.BUILD_COMMIT` is not a config var: the build replaces it with
 // the commit it compiled (see tools/webpack.config.js), so a deployed app
@@ -115,6 +124,10 @@ const {
   SHOW_PARSE_SERVER_BANNER,
   HEROKU_RELEASE_VERSION,
   PLATERECOGNIZER_TOKEN_LIST,
+  ENABLE_POTHOLES,
+  POTHOLES_FINAL_SUBMIT,
+  POTHOLES_UNLIMITED_EMAILS,
+  POTHOLES_QUEUE_MAX_WAITING,
 } = process.env;
 
 // http://docs.parseplatform.org/js/guide/#getting-started
@@ -122,8 +135,8 @@ const {
 // Requests carry the master key only where a call site opts in with
 // { useMasterKey: true }: the reads that must bypass ACLs, which are
 // submissions belonging to another Parse user with the same email, and the
-// public map's query. Every other request runs as the logged-in user, via an
-// explicit sessionToken, or with no credential at all.
+// public map's queries. Every other request runs as the logged-in user, via
+// an explicit sessionToken, or with no credential at all.
 Parse.initialize(PARSE_APP_ID, PARSE_JAVASCRIPT_KEY, PARSE_MASTER_KEY);
 Parse.serverURL = PARSE_SERVER_URL;
 
@@ -134,10 +147,30 @@ Parse.serverURL = PARSE_SERVER_URL;
 // live PARSE_SERVER_URL config var.
 const showParseServerBanner = !!SHOW_PARSE_SERVER_BANNER;
 
+// The pothole route and jobs. `ENABLE_POTHOLES` exposes the page and API;
+// `POTHOLES_FINAL_SUBMIT` additionally allows the final DOT submit click, so
+// a review app can walk the wizard without filing a real complaint. Accounts
+// in `POTHOLES_UNLIMITED_EMAILS` skip the queue and daily limits for testing.
+const enablePotholes = ENABLE_POTHOLES === 'true';
+const potholesFinalSubmit = POTHOLES_FINAL_SUBMIT === 'true';
+const potholesUnlimitedEmails = (POTHOLES_UNLIMITED_EMAILS || '')
+  .split(',')
+  .map(email => email.trim().toLowerCase())
+  .filter(Boolean);
+const potholesQueueMaxWaiting = Number(POTHOLES_QUEUE_MAX_WAITING) || 10;
+
 // The pull request or branch this deployment came from, so the banner can
 // link back to it. Heroku sets these config vars on review apps only, so
 // production and local runs show the banner without a link.
 const { url: reviewAppUrl, label: reviewAppLabel } = getReviewAppSource() || {};
+
+// The queue lives in this process: one Chromium at a time, in-memory state.
+// A restart loses queued/running jobs, and polling them then 404s.
+const potholesQueue = createJobQueue({
+  driver: args => submitPothole({ ...args, finalSubmit: potholesFinalSubmit }),
+  releaseUploads,
+  maxWaiting: potholesQueueMaxWaiting,
+});
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -172,6 +205,12 @@ if (!global.navigator.userAgent) {
 }
 
 const app = express();
+
+// Mount this before anything that can answer a request, so redirects, static
+// files and API responses are all counted. Each request adds a compact line to
+// the Heroku log and an `event:http_request` entry to Sentry Logs.
+app.use(requestLogging);
+
 app.use(compression());
 app.use(forceSsl);
 
@@ -315,6 +354,14 @@ app.use('/api/geosearch', (req, res) => {
   geosearch({ lat, long, address })
     .then(body => res.json(body))
     .catch(handlePromiseRejection(res));
+});
+
+installPotholesApi(app, {
+  queue: potholesQueue,
+  enabled: enablePotholes,
+  authenticateRequest,
+  handlePromiseRejection,
+  unlimitedEmails: potholesUnlimitedEmails,
 });
 
 app.use('/submissions', (req, res) => {
@@ -587,20 +634,6 @@ app.get('/submissions-map', async (req, res) => {
   res.sendFile(path.resolve(__dirname, 'public', 'submissions-map.html'));
 });
 
-const POLYGON_FIELDS = [
-  'location',
-  'timeofreport',
-  'license',
-  'state',
-  'typeofcomplaint',
-  'loc1_address',
-  'reqnumber',
-  'photoData0',
-  'photoData1',
-  'photoData2',
-  'can_be_shared_publicly',
-];
-
 const POLYGON_RESULT_LIMIT = 10000;
 
 app.get('/api/submissions-in-polygon', (req, res) => {
@@ -650,7 +683,7 @@ app.get('/api/submissions-in-polygon', (req, res) => {
   query.equalTo('can_be_shared_publicly', true);
   query.notEqualTo('license', 'TEST');
   query.limit(POLYGON_RESULT_LIMIT);
-  query.select(POLYGON_FIELDS);
+  query.select(PUBLIC_SUBMISSION_FIELDS);
 
   query
     // The submissions this returns belong to other users by design (that is
@@ -659,18 +692,52 @@ app.get('/api/submissions-in-polygon', (req, res) => {
     // creation time instead would expose every field the reporters did not
     // agree to share (name, phone, and so on), so the master key stays.
     .find({ useMasterKey: true })
-    .then(parseResults => {
-      const results = parseResults.map(obj => {
-        const json = obj.toJSON();
-        return Object.fromEntries(
-          POLYGON_FIELDS.map(k => [k, json[k] ?? null]),
-        );
-      });
+    .then(async parseResults => {
+      const caseIds = await caseIdsForSubmissions(parseResults);
+      const results = parseResults.map(submission => ({
+        ...publicSubmissionJson(submission),
+        case_ids: [...(caseIds.get(submission.id) || [])],
+      }));
 
       res.json({
         results,
         capped: parseResults.length >= POLYGON_RESULT_LIMIT,
       });
+    })
+    .catch(handlePromiseRejection(res));
+});
+
+app.get('/api/submission', (req, res) => {
+  const { objectId } = req.query;
+  const caseId = req.query.case_id;
+
+  const hasObjectId = typeof objectId === 'string' && objectId.trim() !== '';
+  const hasCaseId = typeof caseId === 'string' && caseId.trim() !== '';
+  if (hasObjectId === hasCaseId) {
+    res.status(400).json({
+      error: 'Provide exactly one of "objectId" or "case_id".',
+    });
+    return;
+  }
+
+  const identifier = hasObjectId ? objectId.trim() : caseId.trim();
+  if (identifier.length > 100) {
+    res.status(400).json({ error: 'The identifier is too long.' });
+    return;
+  }
+
+  getPublicSubmission({
+    objectId: hasObjectId ? identifier : undefined,
+    caseId: hasCaseId ? identifier : undefined,
+  })
+    .then(submission => {
+      if (!submission) {
+        // A private, test, or missing submission all look the same here, so
+        // the route cannot confirm that a private submission exists.
+        res.status(404).json({ error: 'Submission not found.' });
+        return;
+      }
+      res.json({ submission });
     })
     .catch(handlePromiseRejection(res));
 });
@@ -740,6 +807,7 @@ app.get('/{*splat}', async (req, res, next) => {
       cookies,
       sessionPresent,
       sessionUserFields,
+      enablePotholes,
       // The twins below are wild, be careful!
       pathname: req.path,
       query: req.query,
@@ -784,6 +852,7 @@ app.get('/{*splat}', async (req, res, next) => {
       // The session cookie is HttpOnly, so the client cannot read it; this is
       // how hydration learns the request was logged in.
       sessionPresent,
+      enablePotholes,
     };
 
     const html = ReactDOM.renderToStaticMarkup(<Html {...data} />);

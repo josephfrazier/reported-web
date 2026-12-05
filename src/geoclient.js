@@ -1,7 +1,13 @@
 import axios from 'axios';
 import mem from 'mem';
 
+import {
+  geosearchCacheKey,
+  readCachedGeosearch,
+  writeCachedGeosearch,
+} from './geosearchCache.js';
 import normalizeAddress from './normalizeAddress.js';
+import selectGeosearchFeature from './selectGeosearchFeature.js';
 
 const GEOSEARCH_URL = 'https://geosearch.planninglabs.nyc/v2/reverse';
 const PAD_URL = 'https://data.cityofnewyork.us/resource/64uk-42ks.json';
@@ -62,7 +68,10 @@ const selectFeatureMatchingAddress = (features, selectedAddress) => {
 // names are misspelled (BERGAN vs BERGEN). When the user selected a search
 // result, prefer the feature matching the selected address, since the user
 // explicitly chose it; otherwise prefer the result matching the PAD's
-// official address for the top result's BBL. Fall back to the top result.
+// official address for the top result's BBL. When neither applies, prefer
+// the first result with a housenumber, since the 311 address picker cannot
+// resolve a venue name, and fall back to the top result when no result has
+// one.
 export async function selectCanonicalFeature(
   features,
   getPadAddressForBbl,
@@ -85,19 +94,20 @@ export async function selectCanonicalFeature(
 
   const bbl = firstFeature.properties.addendum?.pad?.bbl;
   if (!bbl) {
-    return firstFeature;
+    return selectGeosearchFeature(features);
   }
 
   let padAddress;
   try {
     padAddress = await getPadAddressForBbl(bbl);
   } catch (error) {
-    // PAD is best-effort: fall back to the top result if it's unavailable
+    // PAD is best-effort: fall back to an address-bearing result if it's
+    // unavailable
     console.error(error);
-    return firstFeature;
+    return selectGeosearchFeature(features);
   }
   if (!padAddress) {
-    return firstFeature;
+    return selectGeosearchFeature(features);
   }
 
   return (
@@ -105,11 +115,31 @@ export async function selectCanonicalFeature(
       feature =>
         feature.properties.addendum?.pad?.bbl === bbl &&
         feature.properties.name?.toUpperCase() === padAddress.toUpperCase(),
-    ) || firstFeature
+    ) || selectGeosearchFeature(features)
   );
 }
 
-export async function geosearch({ lat, long, address }) {
+// Pick the canonical feature and say whether the city's address directory
+// could not answer. That fallback is not an answer to keep, so the caller is
+// told not to store it, and the response says so to the page.
+async function canonicalFeatureFor(features, selectedAddress) {
+  let fellBackToTopResult = false;
+  const feature = await selectCanonicalFeature(
+    features,
+    async bbl => {
+      try {
+        return await getPadAddress(bbl);
+      } catch (error) {
+        fellBackToTopResult = true;
+        throw error;
+      }
+    },
+    selectedAddress,
+  );
+  return { feature, fellBackToTopResult };
+}
+
+async function fetchGeosearch({ lat, long, address }) {
   const { data } = await axios.get(GEOSEARCH_URL, {
     params: {
       'point.lat': lat,
@@ -121,17 +151,47 @@ export async function geosearch({ lat, long, address }) {
   });
 
   if (!data.features.length) {
-    return data;
+    return {
+      answer: { ...data, fellBackToTopResult: false },
+      fellBackToTopResult: false,
+    };
   }
 
-  const feature = await selectCanonicalFeature(
+  const { feature, fellBackToTopResult } = await canonicalFeatureFor(
     data.features,
-    getPadAddress,
     address,
   );
 
   return {
-    ...data,
-    features: [feature],
+    answer: {
+      ...data,
+      features: [feature],
+      fellBackToTopResult,
+    },
+    fellBackToTopResult,
   };
+}
+
+export async function geosearch({ lat, long, address }) {
+  const cacheKey = geosearchCacheKey({ lat, long, address });
+
+  const cached = await readCachedGeosearch(cacheKey);
+  if (cached) {
+    console.info('/api/geosearch answered from the cache');
+    return cached;
+  }
+
+  const { answer, fellBackToTopResult } = await fetchGeosearch({
+    lat,
+    long,
+    address,
+  });
+
+  // A fallback caused by the address directory being down is asked again next
+  // time; only an answer the directory stood behind is kept.
+  if (!fellBackToTopResult) {
+    await writeCachedGeosearch(cacheKey, answer);
+  }
+
+  return answer;
 }

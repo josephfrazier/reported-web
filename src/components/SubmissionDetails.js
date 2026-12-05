@@ -18,6 +18,7 @@ class SubmissionDetails extends React.Component {
     return (
       this.props.submission !== nextProps.submission ||
       this.props.onDeleteSubmission !== nextProps.onDeleteSubmission ||
+      this.props.onEditSubmission !== nextProps.onEditSubmission ||
       this.state.isDetailsOpen !== nextState.isDetailsOpen
     );
   }
@@ -112,6 +113,13 @@ class SubmissionDetails extends React.Component {
 
     const hasSrStatus = status !== 0 && (tlcCaseId || nypdCaseId);
 
+    // A submission the backend has taken up is too late to delete, even
+    // before its case number arrives: a task record is what says so.
+    const hasGoneTo311 =
+      (status != null && Number(status) !== 0) ||
+      (tasks || []).length > 0 ||
+      (reqnumber && reqnumber !== 'N/A until submitted to 311');
+
     const srStatus = () => {
       if (!hasSrStatus) {
         return null;
@@ -150,9 +158,26 @@ class SubmissionDetails extends React.Component {
           {licenseState ? ` (${licenseState})` : ''} {typeofcomplaint} near{' '}
           {/* eslint-disable-next-line camelcase */}
           {(loc1_address || '').split(',')[0]} on {humanTimeString}
-          {!hasSrStatus && (
+          {!hasGoneTo311 && (
             <React.Fragment>
               {' '}
+              <button
+                type="button"
+                title="Edit Submission"
+                style={{
+                  margin: '1px',
+                  background: 'white',
+                }}
+                onClick={evt => {
+                  // Do not let the click also toggle the <details> open.
+                  evt.preventDefault();
+                  this.props.onEditSubmission(this.props.submission);
+                }}
+              >
+                <span role="img" aria-label="Edit Submission">
+                  ✏️
+                </span>
+              </button>
               <button
                 type="button"
                 title="Delete Submission"
@@ -217,6 +242,7 @@ class SubmissionDetails extends React.Component {
 SubmissionDetails.propTypes = {
   isDetailsOpen: PropTypes.bool,
   onDeleteSubmission: PropTypes.func.isRequired,
+  onEditSubmission: PropTypes.func.isRequired,
   submission: PropTypes.shape({
     medallionNo: PropTypes.string,
     license: PropTypes.string,

@@ -23,6 +23,7 @@ async function action({
   reviewAppLabel,
   sessionPresent,
   sessionUserFields,
+  enablePotholes,
 }) {
   // The complaint categories haven't changed in Parse for years, so a
   // snapshot of them is bundled instead of fetched at render time.
@@ -79,6 +80,7 @@ async function action({
           showParseServerBanner={showParseServerBanner}
           reviewAppUrl={reviewAppUrl}
           reviewAppLabel={reviewAppLabel}
+          enablePotholes={enablePotholes}
           initialState={initialState}
         />
       </Layout>

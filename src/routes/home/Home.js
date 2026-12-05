@@ -8,10 +8,8 @@
  */
 
 import React from 'react';
-import ReactDOM from 'react-dom';
 import PropTypes from 'prop-types';
 import withStyles from 'isomorphic-style-loader/withStyles';
-import FileReaderInput from 'react-file-reader-input';
 import * as blobUtil from 'blob-util';
 import exifr from 'exifr/dist/full.umd.js';
 import axios from 'axios';
@@ -24,7 +22,6 @@ import {
   GoogleMap,
   Marker,
 } from 'react-google-maps';
-import { MAP } from 'react-google-maps/lib/constants';
 import debounce from 'debounce-promise';
 import { detectFromBuffer } from 'mime-bytes/file-type-detector';
 import MP4Box from 'mp4box';
@@ -49,13 +46,17 @@ import marx from 'marx-css/css/marx.css';
 import usStateNames, { licenseStateName } from '../../usStateNames.js';
 import homeStyles from './Home.css';
 
+import CommitFooter from '../../components/CommitFooter.js';
+import NycAddressAutocomplete from '../../components/NycAddressAutocomplete.js';
 import PreviousSubmissionsList from '../../components/PreviousSubmissionsList.js';
+import GOOGLE_MAPS_API_KEY from '../../googleMapsApiKey.js';
 import {
   HOME_STATE_COOKIE,
   HOME_STATE_MAX_AGE,
   serializeHomeState,
 } from '../../homeStateCookie.js';
 import formatGeosearchAddress from '../../formatGeosearchAddress.js';
+import selectGeosearchFeature from '../../selectGeosearchFeature.js';
 import earliestTakenPhoto from '../../earliestTakenPhoto.js';
 import createGeosearchAddressCache from '../../geosearchAddressCache.js';
 import { isImage, isVideo } from '../../isImage.js';
@@ -73,8 +74,6 @@ import {
   writeCachedSubmissions,
 } from './submissionsCache.js';
 
-const GOOGLE_MAPS_API_KEY = 'AIzaSyDlwm2ykA0ohTXeVepQYvkcmdjz2M2CKEI';
-
 // The value is an object; the serialization (and the cookie's attributes)
 // live in src/homeStateCookie.js, which the server also uses to read and
 // rewrite the same cookie.
@@ -85,17 +84,16 @@ const setHomeStateCookie = (state, maxAge) => {
   });
 };
 
-const debouncedGeosearch = debounce(
-  async ({ latitude, longitude, address }) => {
-    const { data } = await axios.post('/api/geosearch', {
-      lat: latitude,
-      long: longitude,
-      address,
-    });
-    return data;
-  },
-  500,
-);
+const fetchGeosearchAddress = async ({ latitude, longitude, address }) => {
+  const { data } = await axios.post('/api/geosearch', {
+    lat: latitude,
+    long: longitude,
+    address,
+  });
+  return data;
+};
+
+const debouncedGeosearch = debounce(fetchGeosearchAddress, 500);
 
 const howsmydrivingApiUrl = ({ plate, licenseState }) =>
   `https://api.howsmydrivingny.nyc/api/v1/?plate=${plate}:${licenseState}`;
@@ -146,6 +144,10 @@ const debouncedSavePersistentStateToCookie = debounce(self => {
 const defaultLatitude = 40.7128;
 const defaultLongitude = -74.006;
 
+// A sentinel option in the Type dropdown. Selecting it opens the pothole
+// form in a new tab instead of changing the report type.
+const POTHOLE_TYPE_OPTION = '__report_pothole__';
+
 // adapted from https://www.bignerdranch.com/blog/dont-over-react/
 // The object URL of each photo the page shows. One photo, one URL.
 //
@@ -195,6 +197,53 @@ const inMemoryAttachment = async ({ attachmentFile }) => {
   return new File([bytes], attachmentFile.name, { type: attachmentFile.type });
 };
 
+// Start (or reuse) each file's background upload to /api/uploadAttachment, so
+// that submitting sends attachment IDs instead of re-sending the bytes.
+function startBackgroundUploads(attachmentData) {
+  attachmentData.forEach(attachmentFile => {
+    if (!fileUploadPromises.has(attachmentFile)) {
+      const uploadPromise = (async () => {
+        // No credentials: the route authenticates with the session cookie the
+        // browser sends.
+        const formData = new FormData();
+        formData.append(
+          'attachmentData',
+          await inMemoryAttachment({ attachmentFile }),
+        );
+        const { data } = await axios.post('/api/uploadAttachment', formData);
+        return data.id;
+      })();
+      // The submit handler awaits this promise (catching failures so it can
+      // fall back to sending the files directly), so it can sit unhandled
+      // until then. Attach a no-op catch so the test runner and the browser
+      // console don't flag the rejection in the meantime.
+      uploadPromise.catch(() => {});
+      fileUploadPromises.set(attachmentFile, uploadPromise);
+    }
+  });
+}
+
+// Marks a promise's rejection handled from the moment it is made. The
+// extraction pass takes every read's rejection with Promise.allSettled, but
+// only once every photo's bytes have been read; a read that refuses before
+// then would be reported as an unhandled rejection first (Sentry issues
+// REPORTED-WEB-G, -H and -J), even though the pass goes on to handle it.
+const markHandled = promise => {
+  promise.catch(() => {});
+  return promise;
+};
+
+// Wraps an async setState callback so a failure in it is reported rather
+// than left unhandled. React ignores what a callback returns, so a rejection
+// from one has nowhere else to go (Sentry issue REPORTED-WEB-E).
+function reportFailures(asyncCallback) {
+  return (...args) => {
+    asyncCallback(...args).catch(err => {
+      console.error('Could not read the attached files:', err);
+    });
+  };
+}
+
 // Whether a failed submit failed because an attachment id it carried names a
 // file the server no longer has. The message is the server's own (see
 // `src/getAttachmentData.js`): the store drops an attachment an hour after it
@@ -238,6 +287,12 @@ const createDateValue = ({ millisecondsSinceEpoch, offset }) => {
   );
 };
 
+// The first two comma-separated parts of an address -- the street and the
+// borough -- which is as much as a label needs to name the place. The Where
+// field and the lock's hint both show addresses this way.
+const shortAddress = address =>
+  address ? address.split(', ').slice(0, 2).join(', ') : address;
+
 // What the form records as the origin of a location the photos gave it. The
 // map and the address field write their own words in its place, which is how a
 // place the user set is told from one the photos did -- and the place follows
@@ -269,6 +324,65 @@ const momentOf = ({ createDateMs, createDateOffset }) => ({
   offset: createDateOffset,
 });
 
+// The file name a media URL ends in, if it names one.
+const fileNameFromUrl = url => {
+  try {
+    const name = new URL(url, 'https://example.invalid').pathname
+      .split('/')
+      .pop();
+    return name ? decodeURIComponent(name) : '';
+  } catch {
+    return '';
+  }
+};
+
+// The extension a media URL ends in, if it names one.
+const extensionFromUrl = url => {
+  const match = fileNameFromUrl(url).match(/\.([a-z0-9]+)$/i);
+  return match ? `.${match[1].toLowerCase()}` : '';
+};
+
+// The media a previous submission holds, as URLs and file names. Pictures
+// come back as Parse File objects (`{ name, url }`); videos as URL strings.
+const submissionMediaFiles = submission => {
+  const pictures = [
+    submission.photoData,
+    submission.photoData0,
+    submission.photoData1,
+    submission.photoData2,
+  ]
+    .filter(photoData => photoData?.url)
+    .map((photoData, index) => ({
+      url: photoData.url,
+      name:
+        photoData.name ||
+        fileNameFromUrl(photoData.url) ||
+        `photo${index}${extensionFromUrl(photoData.url)}`,
+    }));
+
+  const videos = [
+    submission.videoData0,
+    submission.videoData1,
+    submission.videoData2,
+  ]
+    .filter(url => typeof url === 'string' && url)
+    .map((url, index) => ({
+      url,
+      name: fileNameFromUrl(url) || `video${index}${extensionFromUrl(url)}`,
+    }));
+
+  return [...pictures, ...videos];
+};
+
+// The files a previous submission's media URLs hold, fetched for the form.
+const downloadSubmissionMedia = submission =>
+  Promise.all(
+    submissionMediaFiles(submission).map(async ({ url, name }) => {
+      const { data } = await axios.get(url, { responseType: 'blob' });
+      return new File([data], name, { type: data.type });
+    }),
+  );
+
 async function blobToBuffer({ attachmentFile }) {
   console.time(`blobUtil.blobToArrayBuffer(${attachmentFile.name})`); // eslint-disable-line no-console
   const attachmentArrayBuffer =
@@ -282,24 +396,128 @@ async function blobToBuffer({ attachmentFile }) {
   return { attachmentBuffer, attachmentArrayBuffer };
 }
 
-// TODO decouple location/date extraction
-function extractLocationDateFromVideo({ attachmentArrayBuffer }) {
+// The moment an mp4's `created` names. The header counts seconds since 1904
+// in the file's own clock and records no offset, so its wall clock is read
+// where the report is filed -- the way a picture's is when the picture
+// records none. Going through a local Date is what puts the capture date's
+// offset in front of `readingFromDate`.
+//
+// mp4box's own `created` Date cannot be used as-is: it builds its 1904 epoch
+// from local time, so it carries the runtime's offset in January 1904 rather
+// than the capture date's. In New York that difference is the daylight-saving
+// hour, which used to make a summer video read back an hour late.
+const mp4CreationTime = created => {
+  const epochOffsetMs = new Date(1904, 0, 1).getTimezoneOffset() * 60000;
+  const wallClock = new Date(created.getTime() - epochOffsetMs);
+
+  return new Date(
+    wallClock.getUTCFullYear(),
+    wallClock.getUTCMonth(),
+    wallClock.getUTCDate(),
+    wallClock.getUTCHours(),
+    wallClock.getUTCMinutes(),
+    wallClock.getUTCSeconds(),
+    wallClock.getUTCMilliseconds(),
+  ).getTime();
+};
+
+// A `©day` box's date, when it records its zone: the moment it names, in the
+// seconds-since-epoch and minutes-west form the form reads times in. `©day`
+// is an ISO 8601 date such as `2026-09-02T18:40:42-0400`. The zone is what
+// makes the header's `creation_time` a true UTC instant rather than a local
+// wall clock written as if it were UTC; a `©day` with no zone cannot tell
+// the two apart, so it answers nothing.
+const readingFromDay = day => {
+  const match = day.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})$/,
+  );
+  if (!match) {
+    return null;
+  }
+
+  const [, year, month, date, hours, minutes, seconds = '0', zone] = match;
+
+  let offset = 0;
+  if (zone !== 'Z') {
+    const sign = zone.startsWith('-') ? 1 : -1;
+    const [zoneHours, zoneMinutes] = zone.slice(1).match(/\d{2}/g);
+    offset = sign * (Number(zoneHours) * 60 + Number(zoneMinutes));
+  }
+
+  const wallClock = Date.UTC(
+    Number(year),
+    Number(month) - 1,
+    Number(date),
+    Number(hours),
+    Number(minutes),
+    Number(seconds),
+  );
+
+  return {
+    millisecondsSinceEpoch: wallClock + offset * 60000,
+    offset,
+  };
+};
+
+// What a video's own boxes say about it: when it was made, and where. The
+// two answers are independent -- a camera can stamp a creation time without
+// writing a location -- so a missing GPS box must not take the time with it.
+// A value the file does not answer with stays NaN, and is passed over by
+// whichever rule is looking.
+//
+// One parse answers both reads, keyed by the file: mp4box reads the whole
+// buffer, and parsing a large video twice for two answers is wasted work.
+const videoReadings = new WeakMap();
+
+function readVideo({ attachmentFile, attachmentArrayBuffer }) {
+  if (videoReadings.has(attachmentFile)) {
+    return videoReadings.get(attachmentFile);
+  }
+
   const mp4boxfile = MP4Box.createFile();
   attachmentArrayBuffer.fileStart = 0; // eslint-disable-line no-param-reassign
   mp4boxfile.appendBuffer(attachmentArrayBuffer);
-  const info = mp4boxfile.getInfo();
-  const { created } = info; // TODO handle missing
+  // The header's creation time, absent from a file too broken to say.
+  const { created } = mp4boxfile.getInfo();
+
+  // A `©day` date with a zone settles what the header's `creation_time`
+  // cannot: whether it is UTC or a local wall clock. A file that records one
+  // is read as the moment it names; every other file keeps the New York wall
+  // clock reading below.
+  const dayData = mp4boxfile.moov?.udta?.['©day']?.data;
+  const dayReading = dayData
+    ? readingFromDay(new TextDecoder('utf-8').decode(dayData))
+    : null;
+
+  const reading = {
+    millisecondsSinceEpoch:
+      dayReading?.millisecondsSinceEpoch ??
+      (created ? mp4CreationTime(created) : NaN),
+    offset: dayReading?.offset ?? NaN,
+    latitude: NaN,
+    longitude: NaN,
+  };
 
   // https://stackoverflow.com/questions/28916329/mp4-video-file-with-gps-location/42596889#42596889
-  const uint8array = mp4boxfile.moov.udta['©xyz'].data; // TODO handle missing
-  // https://stackoverflow.com/questions/8936984/uint8array-to-string-in-javascript/36949791#36949791
-  const string = new TextDecoder('utf-8').decode(uint8array);
-  const [latitude, longitude] = execall(/[+-][\d.]+/g, string)
-    .map(m => m.match)
-    .map(Number);
+  // Most files put the box under the movie's `udta`; a camera can write it
+  // under a track's instead.
+  const xyz =
+    mp4boxfile.moov?.udta?.['©xyz'] ||
+    mp4boxfile.moov?.traks?.find(trak => trak.udta?.['©xyz'])?.udta['©xyz'];
+  const uint8array = xyz?.data;
+  if (uint8array) {
+    // https://stackoverflow.com/questions/8936984/uint8array-to-string-in-javascript/36949791#36949791
+    const string = new TextDecoder('utf-8').decode(uint8array);
+    const [latitude, longitude] = execall(/[+-][\d.]+/g, string)
+      .map(m => m.match)
+      .map(Number);
 
-  // TODO make sure time is correct (ugh timezones...)
-  return [{ latitude, longitude }, created.getTime()];
+    reading.latitude = latitude;
+    reading.longitude = longitude;
+  }
+
+  videoReadings.set(attachmentFile, reading);
+  return reading;
 }
 
 // derived from https://github.com/feross/capture-frame/tree/06b8f5eac78fea305f7f577d1697ee3b6999c9a8#complete-example
@@ -310,7 +528,10 @@ async function getVideoScreenshot({ attachmentFile }) {
   video.volume = 0;
   video.setAttribute('crossOrigin', 'anonymous'); // optional, when cross-domain
   video.src = src;
-  video.play();
+  // Browsers may refuse to start playback (autoplay policy, a saved-data
+  // mode). The frame is drawn from the video either way, so a refusal is no
+  // reason to report an error.
+  video.play().catch(() => {});
   await pEvent(video, 'canplay');
 
   video.currentTime = 0; // TODO let user choose time?
@@ -333,6 +554,12 @@ async function getVideoScreenshot({ attachmentFile }) {
 // adapted from https://www.bignerdranch.com/blog/dont-over-react/
 const attachmentPlateCache = new WeakMap();
 
+// A plate means the same thing however it is spaced: NYC 311 ignores
+// whitespace in one, and the reader's strings come back compact. Remove all of
+// it, not just the ends, so "ab c 123" and "ABC123" name the same plate.
+const normalizePlate = plate =>
+  typeof plate === 'string' ? plate.replace(/\s+/g, '').toUpperCase() : '';
+
 function getLicenseStateFromPlateResult(result) {
   // ALPR results may not always include a parseable region code. Report that
   // as null rather than an empty string: setLicensePlate leaves the current
@@ -342,6 +569,30 @@ function getLicenseStateFromPlateResult(result) {
   } catch {
     return null;
   }
+}
+
+// The state a plate's reads give: the first of them that names the plate and
+// carries a parseable region. A plate can be read more than once -- another
+// frame of a video, another photo, another result from the reader -- and a
+// read whose region is missing should not hide the state one of the others
+// saw.
+function licenseStateForPlate(results, plate) {
+  if (!plate) {
+    return null;
+  }
+
+  for (const result of results || []) {
+    const licenseState =
+      normalizePlate(result.plate) === plate
+        ? getLicenseStateFromPlateResult(result)
+        : null;
+
+    if (licenseState) {
+      return licenseState;
+    }
+  }
+
+  return null;
 }
 
 const urlRegex = /(https?:\/\/\S+)/;
@@ -364,37 +615,49 @@ function linkifyText(text) {
   );
 }
 
-// Uppercase what the user typed into a controlled <input>, without letting the
+// Write `transform(value)` back into a controlled <input>, without letting the
 // caret jump to the end of the field.
 //
 // React only writes to a DOM input's `value` when it differs from the value it
-// is rendering, and writing to `value` puts the caret at the end. Uppercasing
-// in an onChange handler causes exactly that: typing "b" into "A|Z" leaves the
-// DOM at "AbZ" while React renders "ABZ", so React rewrites the value and the
-// caret lands after the "Z". Digits are unaffected by toUpperCase(), which is
-// why they seem to behave.
+// is rendering, and writing to `value` puts the caret at the end. Changing the
+// value in an onChange handler causes exactly that: typing "b" into "A|Z"
+// leaves the DOM at "AbZ" while React renders "ABZ", so React rewrites the
+// value and the caret lands after the "Z". Digits are unaffected by
+// toUpperCase(), which is why they seem to behave.
 //
-// Writing the uppercased value back here — with the caret where the user left
+// Writing the transformed value back here — with the caret where the user left
 // it — means React finds the value it's about to render already in place, so it
 // leaves both the value and the caret alone.
-function upperCaseInputValueInPlace(input) {
+function transformInputValueInPlace(input, transform) {
   const { value, selectionStart, selectionEnd } = input;
-  const upperCased = value.toUpperCase();
+  const transformed = transform(value);
 
-  if (upperCased !== value) {
-    input.value = upperCased; // eslint-disable-line no-param-reassign
+  if (transformed !== value) {
+    input.value = transformed; // eslint-disable-line no-param-reassign
 
     if (selectionStart !== null && selectionEnd !== null) {
-      // Uppercasing can change a character's length (e.g. "ß" -> "SS"), so map
-      // each offset through toUpperCase() instead of reusing it as-is.
+      // A transform can change the text's length (e.g. "ß" -> "SS", removing a
+      // space), so map each offset through the transform as if it were the
+      // text before the caret, instead of reusing it as-is.
       input.setSelectionRange(
-        value.slice(0, selectionStart).toUpperCase().length,
-        value.slice(0, selectionEnd).toUpperCase().length,
+        transform(value.slice(0, selectionStart)).length,
+        transform(value.slice(0, selectionEnd)).length,
       );
     }
   }
 
-  return upperCased;
+  return transformed;
+}
+
+function upperCaseInputValueInPlace(input) {
+  return transformInputValueInPlace(input, value => value.toUpperCase());
+}
+
+// The plate field keeps no whitespace: 311 ignores it, and the reader's strings
+// have none, so a space typed into the middle of a plate is not part of it. The
+// caret still maps through the removal, so typing does not jump.
+function normalizePlateInputValueInPlace(input) {
+  return transformInputValueInPlace(input, normalizePlate);
 }
 
 // Attached to the shared axios instance, which is what installs the
@@ -486,18 +749,16 @@ async function extractPlate({
 
     // Choose first result with T######C plate if it exists, see https://github.com/josephfrazier/reported-web/issues/584
     let result = results.filter(r =>
-      r.plate?.toUpperCase().match(/^T\d\d\d\d\d\dC$/),
+      normalizePlate(r.plate).match(/^T\d\d\d\d\d\dC$/),
     )[0];
     if (!result) {
       result = results[0];
     }
 
-    try {
-      result.licenseState = result.region.code.split('-')[1].toUpperCase();
-    } catch {
-      result.licenseState = null;
-    }
-    result.plate = result.plate?.toUpperCase();
+    result.plate = normalizePlate(result.plate);
+    result.licenseState =
+      getLicenseStateFromPlateResult(result) ||
+      licenseStateForPlate(results, result.plate);
     result.allPlateData = data;
 
     return result;
@@ -524,7 +785,18 @@ async function extractLocation({
 
   try {
     if (isVideo({ ext })) {
-      return extractLocationDateFromVideo({ attachmentArrayBuffer })[0];
+      const { latitude, longitude } = readVideo({
+        attachmentFile,
+        attachmentArrayBuffer,
+      });
+
+      // A video without a GPS box reads no coordinates, the way a picture
+      // without one does: that is no location, not a broken read.
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+        throw new Error(`${attachmentFile.name} carries no location`);
+      }
+
+      return { latitude, longitude };
     }
     if (!isImage({ ext })) {
       throw new Error(`${attachmentFile.name} is not an image/video`);
@@ -544,10 +816,62 @@ async function extractLocation({
   }
 }
 
+// The range a file's own timestamp must fall in to be used. An mp4's time
+// comes from its header, and a broken or copied file can say 1904 (the
+// format's epoch) or a time after this report. An EXIF date can be old, or
+// from a camera clock that is ahead. A file outside the range gives no time,
+// the way one with no readable date does.
+const EARLIEST_PHOTO_TIME = Date.UTC(2000, 0, 1);
+
+const photoTimeIsPlausible = millisecondsSinceEpoch =>
+  Number.isFinite(millisecondsSinceEpoch) &&
+  millisecondsSinceEpoch >= EARLIEST_PHOTO_TIME &&
+  millisecondsSinceEpoch <= Date.now();
+
+// The moment a file records, and the offset it is read in. The file's own
+// offset when it records one; New York's otherwise, since a report is filed
+// there. An offset that does not parse counts as none. A time outside the
+// plausible range is not a time this report should carry, so it throws, the
+// same as a file with no readable date.
+const readingFromDate = ({ date, offsetTimeDigitized, offset }) => {
+  const millisecondsSinceEpoch = date.getTime();
+
+  if (!photoTimeIsPlausible(millisecondsSinceEpoch)) {
+    throw new Error(
+      `photo time is not plausible: ${new Date(millisecondsSinceEpoch)}`,
+    );
+  }
+
+  // A reading that already knows its offset (a video's `©day`) hands it over
+  // in minutes west; EXIF records one as a `±HH:MM` string.
+  const parsedOffset = Number.isFinite(offset)
+    ? offset
+    : parseInt(offsetTimeDigitized, 10) * -60;
+
+  return {
+    millisecondsSinceEpoch,
+    offset: Number.isFinite(parsedOffset)
+      ? parsedOffset
+      : getNycTimezoneOffset(date),
+  };
+};
+
 async function extractDate({ attachmentFile, attachmentArrayBuffer, ext }) {
   try {
     if (isVideo({ ext })) {
-      return extractLocationDateFromVideo({ attachmentArrayBuffer })[1];
+      // An MP4 records when it was made and no offset, so its time is read
+      // the way a picture's is when the picture records none. A file with no
+      // creation time gives an invalid date, which the plausibility check
+      // refuses like any other unusable time.
+      const { millisecondsSinceEpoch, offset } = readVideo({
+        attachmentFile,
+        attachmentArrayBuffer,
+      });
+
+      return readingFromDate({
+        date: new Date(millisecondsSinceEpoch),
+        offset,
+      });
     }
     if (!isImage({ ext })) {
       throw new Error(`${attachmentFile.name} is not an image/video`);
@@ -560,14 +884,10 @@ async function extractDate({ attachmentFile, attachmentArrayBuffer, ext }) {
 
     console.log({ CreateDate, OffsetTimeDigitized }); // eslint-disable-line no-console
 
-    return {
-      millisecondsSinceEpoch: CreateDate.getTime(),
-      offset: OffsetTimeDigitized
-        ? parseInt(OffsetTimeDigitized, 10) * -60
-        : CreateDate
-          ? getNycTimezoneOffset(CreateDate)
-          : new Date().getTimezoneOffset(),
-    };
+    return readingFromDate({
+      date: CreateDate,
+      offsetTimeDigitized: OffsetTimeDigitized,
+    });
   } catch (err) {
     console.error(err.stack);
 
@@ -588,6 +908,11 @@ const TOO_MANY_ATTACHMENTS_MESSAGE =
 // value of its own.
 const UNKNOWN_PLATE = 'UNKNOWN';
 
+// The id of the toast that thanks the user for a report. A toast with this id
+// stays one at a time: the next report can go through while the last thanks is
+// still on screen, and a second copy of it says nothing new.
+const SUBMISSION_TOAST_ID = 'submission-thanks';
+
 // Whether the form holds more of one kind of photo than a submission can
 // carry.
 //
@@ -602,6 +927,40 @@ function tooManyAttachments(attachmentData) {
 
   return pictures > 3 || attachmentData.length - pictures > 3;
 }
+
+// The trash that deletes a photo. It sits in the corner of the photo's tile.
+//
+// The caller positions it and says what it deletes. The label is on the button
+// rather than on the glyph, so that the button is the thing with a name and a
+// screen reader does not announce the emoji as well.
+const TrashButton = ({ label, onClick, style }) => (
+  <button
+    type="button"
+    aria-label={label}
+    style={{
+      padding: 0,
+      // Ubuntu Chrome shows the glyph black without this.
+      color: 'red',
+      background: 'white',
+      ...style,
+    }}
+    onClick={onClick}
+  >
+    <span aria-hidden="true">🗑️</span>
+  </button>
+);
+
+TrashButton.propTypes = {
+  label: PropTypes.string.isRequired,
+  onClick: PropTypes.func.isRequired,
+  style: PropTypes.objectOf(
+    PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+  ),
+};
+
+TrashButton.defaultProps = {
+  style: undefined,
+};
 
 class Home extends React.Component {
   static getVehicleMakeLogoUrl({ vehicleMake }) {
@@ -757,8 +1116,20 @@ class Home extends React.Component {
     return toast.success(notificationContent);
   }
 
-  static notifyInfo(notificationContent) {
-    return toast.info(notificationContent);
+  // What a filed report says, at most one at a time: while the last thanks is
+  // still on screen, the next report does not add a second copy of it.
+  static notifySubmissionThanks(notificationContent) {
+    if (toast.isActive(SUBMISSION_TOAST_ID)) {
+      return SUBMISSION_TOAST_ID;
+    }
+
+    return toast.success(notificationContent, {
+      toastId: SUBMISSION_TOAST_ID,
+    });
+  }
+
+  static notifyInfo(notificationContent, options) {
+    return toast.info(notificationContent, options);
   }
 
   static notifyWarning(notificationContent, options) {
@@ -895,6 +1266,7 @@ class Home extends React.Component {
       isLocationLocked: false,
       isPreviousSubmissionsOpen: false,
       hasSeenWithholdNotice: false,
+      hasSeenPotholesNotice: false,
       loginSuccessful: false,
     };
 
@@ -917,6 +1289,9 @@ class Home extends React.Component {
       violationSummaryComponent: null,
       submissions: [],
       addressProvenance: '',
+      // The place unchecking the lock would return the report to, with its
+      // address; see `refreshUnlockPlace`. Null when there is no such place.
+      unlockPlace: null,
 
       plateDataByAttachmentName: {},
 
@@ -944,16 +1319,24 @@ class Home extends React.Component {
     this.isDragging = false;
     this.plateLookupCache = new Map();
     this.geosearchAddressCache = createGeosearchAddressCache();
+    // Places with a hint lookup in flight; see `refreshUnlockPlace`.
+    this.unlockAddressLookups = new Set();
     // What each attached photo's reads said, keyed by the file, for as long as
     // it is attached. The form's time and place are worked out from these
     // again whenever the photos change -- see applyPhotosToForm.
     this.photoReadings = new Map();
+    // How many plate reads are in flight. The spinner stays up until the last
+    // one answers, so a boolean is not enough: with two photos, the first read
+    // to finish would hide it while the other was still running.
+    this.alprReadsInFlight = 0;
     this.plateRef = React.createRef();
+    this.attachmentInputRef = React.createRef();
     this.folderInputRef = React.createRef();
     this.plateLabelRef = React.createRef();
     this.loginEmailRef = React.createRef();
     this.signupEmailRef = React.createRef();
     this.scrollContainerRef = React.createRef();
+    this.submitButtonRef = React.createRef();
   }
 
   componentDidMount() {
@@ -1079,6 +1462,19 @@ class Home extends React.Component {
         if (ref.current) ref.current.focus();
       });
     }
+
+    // The lock's hint names the place the photos give, so it is asked for
+    // again when the box changes, the photos it reads change, or the map
+    // moves the locked place.
+    if (
+      prevState.isLocationLocked !== this.state.isLocationLocked ||
+      (this.state.isLocationLocked &&
+        (prevState.attachmentData !== this.state.attachmentData ||
+          prevState.latitude !== this.state.latitude ||
+          prevState.longitude !== this.state.longitude))
+    ) {
+      this.refreshUnlockPlace();
+    }
   }
 
   componentWillUnmount() {
@@ -1100,25 +1496,95 @@ class Home extends React.Component {
     if (!window.confirm(confirmationMessage)) {
       return;
     }
-    axios
-      .post('/api/deleteSubmission', {
-        ...this.getPerSubmissionState(),
-        objectId,
-      })
-      .then(() => {
-        // Drop it from the cache too, so it doesn't come back on the next
-        // page load before the background fetch replaces the cached list.
-        removeCachedSubmission(objectId);
+    this.deletePreviousSubmission(objectId).catch(error => {
+      Home.handleAxiosError(error);
+    });
+  };
 
-        this.setState(state => ({
-          submissions: state.submissions.filter(
-            sub => sub.objectId !== objectId,
-          ),
-        }));
-      })
-      .catch(error => {
-        Home.handleAxiosError(error);
+  // Turn a previous submission back into the report in the form: its media,
+  // time, place and report fields replace what is there. The submission is
+  // deleted after the media is in hand, so a failed download leaves it.
+  onEditSubmission = async submission => {
+    const { objectId } = submission;
+
+    if (!objectId) {
+      Home.notifyError(
+        'Unable to edit this submission — no objectId available. Try reloading the page and loading previous submissions to get the server-assigned ID.',
+      );
+      return;
+    }
+
+    const confirmationMessage =
+      'Editing this submission deletes it and replaces the current report with its details. Continue?';
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(confirmationMessage)) {
+      return;
+    }
+
+    let files;
+    try {
+      files = await downloadSubmissionMedia(submission);
+    } catch (error) {
+      console.error(error);
+      Home.notifyError(
+        "Could not load this submission's photos and videos. Try again.",
+      );
+      return;
+    }
+
+    try {
+      await this.deletePreviousSubmission(objectId);
+    } catch (error) {
+      Home.handleAxiosError(error);
+      return;
+    }
+
+    const createDateMs = new Date(submission.timeofreport).getTime();
+    const createDateOffset = getNycTimezoneOffset(new Date(createDateMs));
+    const latitude = Number(submission.latitude1 ?? submission.latitude);
+    const longitude = Number(submission.longitude1 ?? submission.longitude);
+
+    files.forEach(file => {
+      this.photoReadings.set(file, {
+        ...emptyReading(file),
+        createDateMs,
+        createDateOffset,
+        latitude,
+        longitude,
       });
+    });
+
+    startBackgroundUploads(files);
+
+    this.setState(state => ({
+      attachmentData: files,
+      allPlateData: null,
+      plateDataByAttachmentName: {},
+      plate: submission.medallionNo || submission.license || '',
+      licenseState: submission.state || 'NY',
+      plateProvenance: PLATE_TYPED,
+      CreateDate: createDateValue({
+        millisecondsSinceEpoch: createDateMs,
+        offset: createDateOffset,
+      }),
+      latitude,
+      longitude,
+      formatted_address: submission.loc1_address || '',
+      addressProvenance: '',
+      coordsAreInNyc: true,
+      typeofcomplaint: submission.typeofcomplaint ?? state.typeofcomplaint,
+      reportDescription: submission.reportDescription ?? '',
+      can_be_shared_publicly: submission.can_be_shared_publicly ?? true,
+      withhold_contact_info_from_nypd: Boolean(
+        submission.withhold_contact_info_from_nypd,
+      ),
+      receive_nypd_sr_updates_by_email: Boolean(
+        submission.receive_nypd_sr_updates_by_email,
+      ),
+      testify: Boolean(submission.testify),
+      vehicleInfoComponent: null,
+      violationSummaryComponent: null,
+    }));
   };
 
   getPerSubmissionState() {
@@ -1130,6 +1596,30 @@ class Home extends React.Component {
       ),
     );
   }
+
+  deletePreviousSubmission = objectId =>
+    axios
+      .post('/api/deleteSubmission', {
+        ...this.getPerSubmissionState(),
+        objectId,
+      })
+      .then(
+        () =>
+          new Promise(resolve => {
+            // Drop it from the cache too, so it doesn't come back on the next
+            // page load before the background fetch replaces the cached list.
+            removeCachedSubmission(objectId);
+
+            this.setState(
+              state => ({
+                submissions: state.submissions.filter(
+                  sub => sub.objectId !== objectId,
+                ),
+              }),
+              resolve,
+            );
+          }),
+      );
 
   // Request the browser's geolocation permission and update coordinates.
   // Deferred until after login so the permission prompt appears in a trusted
@@ -1249,7 +1739,7 @@ class Home extends React.Component {
 
     debouncedGeosearch({ latitude, longitude, address })
       .then(data => {
-        const { properties } = data.features[0];
+        const { properties } = selectGeosearchFeature(data.features);
 
         // Geosearch responses can arrive out of order (the debounce only
         // coalesces calls less than 500ms apart), so ignore a response that
@@ -1265,7 +1755,11 @@ class Home extends React.Component {
           // some other location's address and must not be filed under this
           // key. A selected-address result is filed under no key, since the
           // cache serves coordinate-only lookups.
-          if (!address) {
+          //
+          // A fallback says the city's address directory was unavailable, so
+          // the address may change once it answers: show it, but do not keep
+          // it.
+          if (!address && !data.fellBackToTopResult) {
             this.geosearchAddressCache.set({
               latitude,
               longitude,
@@ -1319,7 +1813,7 @@ class Home extends React.Component {
   renderPlateOverlays = ({ attachmentPlateData, attachmentFile }) =>
     attachmentPlateData?.results?.map(result => {
       const { box } = result;
-      const plate = result.plate?.toUpperCase();
+      const plate = normalizePlate(result.plate);
       // `box` is in pixels of the image src/alpr.js uploaded to Plate
       // Recognizer, so `uploadWidth`/`uploadHeight` are the denominators that
       // turn it into a fraction of the picture. Percentages are
@@ -1343,13 +1837,15 @@ class Home extends React.Component {
       if (!box || !plate || !boxWidth || !boxHeight) {
         return null;
       }
-      const licenseState = getLicenseStateFromPlateResult(result);
+      const licenseState =
+        getLicenseStateFromPlateResult(result) ||
+        licenseStateForPlate(attachmentPlateData.results, plate);
 
       // The overlay for the plate in the License/Medallion field is marked as
       // selected, whether it was typed or clicked. The state is left out of
       // the comparison: it can be hard to tell apart in a photo, and the user
       // chose the plate.
-      const isSelected = plate === this.state.plate?.toUpperCase();
+      const isSelected = plate === normalizePlate(this.state.plate);
       const className = isSelected
         ? `${homeStyles['plate-overlay']} ${homeStyles['plate-overlay-selected']}`
         : homeStyles['plate-overlay'];
@@ -1406,6 +1902,11 @@ class Home extends React.Component {
   };
 
   setLicensePlate = ({ plate, licenseState, provenance = undefined }) => {
+    // A plate means the same thing with or without whitespace. Normalize here
+    // too, so a plate stored before the field removed whitespace still matches
+    // the plate a read or the user names.
+    plate = normalizePlate(plate); // eslint-disable-line no-param-reassign
+
     // Both a read that found no state (null) and a caller that left the key
     // off (undefined) leave the current state alone; an empty string is a
     // cleared field and is kept.
@@ -1420,13 +1921,22 @@ class Home extends React.Component {
     // photo the user clicked is that photo's to lose -- so the provenance is
     // recorded either way.
     if (
-      plate === this.state.plate &&
+      plate === normalizePlate(this.state.plate) &&
       licenseState === this.state.licenseState
     ) {
       console.info('ignoring unchanged plate:', plate);
 
-      if (provenance !== this.state.plateProvenance) {
-        this.setState({ plateProvenance: provenance });
+      // Record where the value came from, and compact a value stored before
+      // the field removed whitespace, without re-running the lookups for a
+      // plate that has not actually changed.
+      if (
+        plate !== this.state.plate ||
+        provenance !== this.state.plateProvenance
+      ) {
+        this.setState({
+          plate,
+          plateProvenance: provenance,
+        });
       }
       return;
     }
@@ -1487,7 +1997,13 @@ class Home extends React.Component {
         return false;
       }
 
-      return submission.license === plate || submission.medallionNo === plate;
+      // A submission stored before the field removed whitespace still names
+      // the same plate as the compact one the field holds now.
+      return (
+        Boolean(plate) &&
+        (normalizePlate(submission.license) === plate ||
+          normalizePlate(submission.medallionNo) === plate)
+      );
     });
 
     // The warning is about the plate, and the state is deliberately not part of
@@ -1620,7 +2136,6 @@ class Home extends React.Component {
     }
   };
 
-  // adapted from https://github.com/ngokevin/react-file-reader-input/tree/f970257f271b8c3bba9d529ffdbfa4f4731e0799#usage
   // A picked folder: every picture and video inside it becomes an attachment.
   //
   // A folder is what a camera roll is, and it holds things that are not
@@ -1660,9 +2175,21 @@ class Home extends React.Component {
     return this.handleAttachmentData({ attachmentData: files });
   };
 
-  handleAttachmentInput = async (_, results) => {
-    const picked = results.map(([, attachmentFile]) => attachmentFile);
-    return this.handleAttachmentFiles(picked);
+  // The files or zip the picker handed over. The input is a plain one: the
+  // files' contents are read where they are needed (a zip's entries, a
+  // photo's metadata), so reading the whole pick into memory first would only
+  // hold the bytes twice.
+  handleAttachmentFileInput = event => {
+    const files = [...event.target.files];
+    // Clear the input, so that picking the same file again still fires a
+    // change event.
+    event.target.value = ''; // eslint-disable-line no-param-reassign
+
+    if (files.length === 0) {
+      return undefined;
+    }
+
+    return this.handleAttachmentFiles(files);
   };
 
   // What each of a set of photos read.
@@ -1693,14 +2220,17 @@ class Home extends React.Component {
       const results =
         this.state.plateDataByAttachmentName[file.name]?.results || [];
       const preferred = results.find(result =>
-        result.plate?.toUpperCase().match(/^T\d{6}C$/),
+        normalizePlate(result.plate).match(/^T\d{6}C$/),
       );
       const result = preferred || results[0];
+      const plate = normalizePlate(result?.plate);
 
-      if (result?.plate) {
+      if (plate) {
         return {
-          plate: result.plate.toUpperCase(),
-          licenseState: getLicenseStateFromPlateResult(result),
+          plate,
+          licenseState:
+            getLicenseStateFromPlateResult(result) ||
+            licenseStateForPlate(results, plate),
         };
       }
     }
@@ -1744,6 +2274,14 @@ class Home extends React.Component {
   // The plate, time and place a submission takes from the photos it holds,
   // worked out again whenever that set changes: a photo dropped leaves the
   // others to say what they are.
+  applyPhotosToForm = (photos, options = {}) => {
+    this.applyPhotosPlate(photos);
+    this.applyPhotoTimeAndPlace(photos, options);
+  };
+
+  // The time and place alone -- everything the photos say without a plate
+  // read. `handleAttachmentData` applies these as soon as their own reads
+  // land, rather than holding them for the plate's network round trip.
   //
   // Each follows the photos only while it is still what they gave it. A time
   // the user typed no longer matches what they say, and a place the user set
@@ -1753,9 +2291,7 @@ class Home extends React.Component {
   //
   // With nothing attached before, there is nothing of the user's to keep, and
   // the photos say what the time and place are.
-  applyPhotosToForm = (photos, { previousPhotos = null } = {}) => {
-    this.applyPhotosPlate(photos);
-
+  applyPhotoTimeAndPlace = (photos, { previousPhotos = null } = {}) => {
     if (photos.length === 0) {
       return;
     }
@@ -1818,10 +2354,90 @@ class Home extends React.Component {
     });
   };
 
+  // Everything the removal below changes, kept so its toast can put it back.
+  photoRemovalSnapshot = name => {
+    const {
+      attachmentData,
+      plate,
+      licenseState,
+      allPlateData,
+      plateDataByAttachmentName,
+      vehicleInfoComponent,
+      violationSummaryComponent,
+      CreateDate,
+      latitude,
+      longitude,
+      addressProvenance,
+      plateProvenance,
+    } = this.state;
+    const file = attachmentData.find(candidate => candidate.name === name);
+
+    return {
+      attachmentData,
+      plate,
+      licenseState,
+      allPlateData,
+      plateDataByAttachmentName,
+      vehicleInfoComponent,
+      violationSummaryComponent,
+      CreateDate,
+      latitude,
+      longitude,
+      formatted_address: this.state.formatted_address,
+      addressProvenance,
+      plateProvenance,
+      file,
+      reading: file ? this.photoReadings.get(file) : undefined,
+    };
+  };
+
+  restorePhotoRemoval = snapshot => {
+    // The reading goes back with the photo: what it said is what the form
+    // draws the overlays and the plate suggestions from.
+    if (snapshot.file && snapshot.reading) {
+      this.photoReadings.set(snapshot.file, snapshot.reading);
+    }
+
+    this.setState({
+      attachmentData: snapshot.attachmentData,
+      plate: snapshot.plate,
+      licenseState: snapshot.licenseState,
+      allPlateData: snapshot.allPlateData,
+      plateDataByAttachmentName: snapshot.plateDataByAttachmentName,
+      vehicleInfoComponent: snapshot.vehicleInfoComponent,
+      violationSummaryComponent: snapshot.violationSummaryComponent,
+      CreateDate: snapshot.CreateDate,
+      latitude: snapshot.latitude,
+      longitude: snapshot.longitude,
+      formatted_address: snapshot.formatted_address,
+      addressProvenance: snapshot.addressProvenance,
+      plateProvenance: snapshot.plateProvenance,
+    });
+  };
+
+  // A removal can be taken back: the toast holds the form as it was, rather
+  // than a confirm dialog before every delete.
+  notifyPhotoRemoved = snapshot => {
+    Home.notifyInfo(
+      <React.Fragment>
+        <p>Photo removed.</p>
+        <button
+          type="button"
+          onClick={() => this.restorePhotoRemoval(snapshot)}
+        >
+          Undo
+        </button>
+      </React.Fragment>,
+      // Long enough to notice the mistake and reach the button.
+      { autoClose: 8000 },
+    );
+  };
+
   // Take one photo out of the submission, from the X on its thumbnail. What
   // the submission's time and place are is asked again once it is gone: they
   // came from the photos, and the photos have changed.
   removeAttachment = name => {
+    const snapshot = this.photoRemovalSnapshot(name);
     const previousPhotos = this.state.attachmentData;
 
     this.setState(
@@ -1875,6 +2491,8 @@ class Home extends React.Component {
           });
       },
     );
+
+    this.notifyPhotoRemoved(snapshot);
   };
 
   handleAttachmentData = async ({ attachmentData }) => {
@@ -1887,35 +2505,13 @@ class Home extends React.Component {
       state => ({
         attachmentData: state.attachmentData.concat(attachmentData),
       }),
-      async () => {
-        // Start background upload for each newly added file
-        attachmentData.forEach(attachmentFile => {
-          if (!fileUploadPromises.has(attachmentFile)) {
-            const uploadPromise = (async () => {
-              // No credentials: the route authenticates with the session
-              // cookie the browser sends.
-              const formData = new FormData();
-              formData.append(
-                'attachmentData',
-                await inMemoryAttachment({ attachmentFile }),
-              );
-              const { data } = await axios.post(
-                '/api/uploadAttachment',
-                formData,
-              );
-              return data.id;
-            })();
-            // The submit handler awaits this promise (catching failures so
-            // it can fall back to sending the files directly), so it can sit
-            // unhandled until then. Attach a no-op catch so the test runner
-            // and the browser console don't flag the rejection in the
-            // meantime.
-            uploadPromise.catch(() => {});
-            fileUploadPromises.set(attachmentFile, uploadPromise);
-          }
-        });
+      reportFailures(async () => {
+        startBackgroundUploads(attachmentData);
 
-        const listsOfExtractions = await Promise.all(
+        // One pass per attachment: its plate read, which is a network round
+        // trip, and its own time and place, which are on the device. They are
+        // kept apart because the form waits for different things from them.
+        const perPhotoReads = await Promise.all(
           this.state.attachmentData.map(async (attachmentFile, index) => {
             if (attachmentFile.size > 20 * 1000 * 1000) {
               // just under 20MB, should match fileSize in server.js
@@ -1938,11 +2534,12 @@ class Home extends React.Component {
               attachmentBuffer,
             )) || { name: 'jpg' };
 
+            this.alprReadsInFlight += 1;
             this.setState({ isAlprLoading: true });
 
-            // What this photo's reads will say, filled in by the two below as
-            // they answer. Kept rather than collected for one pass: the form
-            // reads them again every time the photos change.
+            // What this photo's reads will say, filled in by the reads below
+            // as they answer. Kept rather than collected for one pass: the
+            // form reads them again every time the photos change.
             const reading = emptyReading(attachmentFile);
             this.photoReadings.set(attachmentFile, reading);
 
@@ -1952,65 +2549,100 @@ class Home extends React.Component {
               ext,
             });
 
-            return Promise.allSettled([
-              extractPlate({
-                attachmentFile,
-                attachmentBuffer,
-                ext,
-                isAlprEnabled: this.state.isAlprEnabled,
-              })
-                .then(result => {
-                  if (
-                    this.state.plate === '' &&
-                    document.activeElement !== this.plateRef.current
-                  ) {
-                    this.setLicensePlate(result);
-                  }
-                  this.setState(state => ({
-                    allPlateData: result.allPlateData,
-                    plateDataByAttachmentName: result.allPlateData
-                      ? {
-                          ...state.plateDataByAttachmentName,
-                          [attachmentFile.name]: result.allPlateData,
-                        }
-                      : state.plateDataByAttachmentName,
-                  }));
+            return {
+              plateRead: markHandled(
+                extractPlate({
+                  attachmentFile,
+                  attachmentBuffer,
+                  ext,
+                  isAlprEnabled: this.state.isAlprEnabled,
                 })
-                .finally(() => {
-                  this.setState({ isAlprLoading: false });
-                }),
-              // Recorded rather than applied: the time is the earliest
-              // photo's, which is not known until every photo has been read.
-              datePromise.then(date => {
-                reading.createDateMs = date.millisecondsSinceEpoch;
-                reading.createDateOffset = date.offset;
-              }),
-              extractLocation({
-                attachmentFile,
-                attachmentArrayBuffer,
-                ext,
-                isReverseGeocodingEnabled: this.state.isReverseGeocodingEnabled,
-              }).then(({ latitude, longitude }) => {
-                if (Number.isNaN(latitude) || Number.isNaN(longitude)) {
-                  throw 'location (may have been stripped by Android, see https://github.com/josephfrazier/reported-web/issues/751 for details)'; // eslint-disable-line no-throw-literal
-                }
+                  .then(result => {
+                    // The photo may have been removed while its read was out.
+                    // The form has let its reading go, so nothing the read says
+                    // belongs to it any more.
+                    if (!this.state.attachmentData.includes(attachmentFile)) {
+                      return;
+                    }
 
-                // Recorded rather than applied: which photo's place wins is
-                // not known until every photo has been read, and applying
-                // each one as it arrived left that to whichever read
-                // happened to finish last.
-                reading.latitude = latitude;
-                reading.longitude = longitude;
-              }),
-            ]);
+                    if (
+                      this.state.plate === '' &&
+                      document.activeElement !== this.plateRef.current
+                    ) {
+                      this.setLicensePlate(result);
+                    }
+                    this.setState(state => ({
+                      allPlateData: result.allPlateData,
+                      plateDataByAttachmentName: result.allPlateData
+                        ? {
+                            ...state.plateDataByAttachmentName,
+                            [attachmentFile.name]: result.allPlateData,
+                          }
+                        : state.plateDataByAttachmentName,
+                    }));
+                  })
+                  .finally(() => {
+                    this.alprReadsInFlight -= 1;
+                    this.setState({
+                      isAlprLoading: this.alprReadsInFlight > 0,
+                    });
+                  }),
+              ),
+              timeAndPlaceReads: [
+                // Recorded rather than applied: the time is the earliest
+                // photo's, which is not known until every photo has been read.
+                markHandled(
+                  datePromise.then(date => {
+                    reading.createDateMs = date.millisecondsSinceEpoch;
+                    reading.createDateOffset = date.offset;
+                  }),
+                ),
+                markHandled(
+                  extractLocation({
+                    attachmentFile,
+                    attachmentArrayBuffer,
+                    ext,
+                    isReverseGeocodingEnabled:
+                      this.state.isReverseGeocodingEnabled,
+                  }).then(({ latitude, longitude }) => {
+                    if (Number.isNaN(latitude) || Number.isNaN(longitude)) {
+                      throw 'location (may have been stripped by Android, see https://github.com/josephfrazier/reported-web/issues/751 for details)'; // eslint-disable-line no-throw-literal
+                    }
+
+                    // Recorded rather than applied: which photo's place wins is
+                    // not known until every photo has been read, and applying
+                    // each one as it arrived left that to whichever read
+                    // happened to finish last.
+                    reading.latitude = latitude;
+                    reading.longitude = longitude;
+                  }),
+                ),
+              ],
+            };
           }),
         );
 
-        // Every photo has now been read, so the form takes its time and its
-        // place from the set as a whole, rather than from each photo in turn.
-        this.applyPhotosToForm(this.state.attachmentData, {
+        // The time and place are the device's own answers, so the form takes
+        // them from the set as a whole as soon as those reads land. A plate
+        // read can take seconds; the report's clock should not wait for it.
+        await Promise.allSettled(
+          perPhotoReads.flatMap(({ timeAndPlaceReads }) => timeAndPlaceReads),
+        );
+        this.applyPhotoTimeAndPlace(this.state.attachmentData, {
           previousPhotos,
         });
+        // The readings now say where the photos were, which is what the lock's
+        // hint shows: ask again with those answers in hand.
+        this.refreshUnlockPlace();
+
+        // The plate reads answer on their own time, and the set's plate is
+        // worked out once they have.
+        const listsOfExtractions = await Promise.all(
+          perPhotoReads.map(({ plateRead, timeAndPlaceReads }) =>
+            Promise.allSettled([plateRead, ...timeAndPlaceReads]),
+          ),
+        );
+        this.applyPhotosPlate(this.state.attachmentData);
 
         if (listsOfExtractions.length === 0) {
           return;
@@ -2037,7 +2669,7 @@ class Home extends React.Component {
             </p>
           </React.Fragment>,
         );
-      },
+      }),
     );
   };
 
@@ -2067,6 +2699,112 @@ class Home extends React.Component {
     });
   };
 
+  // The Type dropdown's Pothole entry is a doorway to the separate pothole
+  // form, not a report type. Open it in a new tab and leave the select on the
+  // type it had, so the option is never submitted as one.
+  handleTypeChange = event => {
+    const { target } = event;
+    if (target.value !== POTHOLE_TYPE_OPTION) {
+      this.handleInputChange(event);
+      return;
+    }
+    // The select is controlled by state and this branch does not change the
+    // state, so put the DOM value back explicitly as well.
+    target.value = this.state.typeofcomplaint;
+    window.open('/potholes', '_blank', 'noopener,noreferrer');
+  };
+
+  // The place unchecking the box would return the report to, with its
+  // address: the newest located photo's, which is what `unlockLocation` gives
+  // the form. The box shows it beside its text, so a camera whose first fix
+  // was stale can be seen to catch up -- a later photo at the right place
+  // changes the address, and the user knows unchecking now goes there.
+  //
+  // The place is kept with the address rather than the address alone: the map
+  // can move the locked place, and whether the two differ is a question about
+  // coordinates, not about the words an address is written in.
+  refreshUnlockPlace = async () => {
+    const { attachmentData, isLocationLocked } = this.state;
+
+    const located = isLocationLocked
+      ? latestLocatedPhoto(this.readingsOf(attachmentData))
+      : null;
+
+    if (
+      !located ||
+      !this.placeIsInNyc(located) ||
+      (located.latitude === this.state.latitude &&
+        located.longitude === this.state.longitude)
+    ) {
+      if (this.state.unlockPlace !== null) {
+        this.setState({ unlockPlace: null });
+      }
+      return;
+    }
+
+    const { latitude, longitude } = located;
+
+    // The photos, the lock or the place may have moved while a lookup was
+    // out, so an answer is shown only for the place the box would still
+    // return to.
+    const showIfCurrent = address => {
+      const current = this.state.isLocationLocked
+        ? latestLocatedPhoto(this.readingsOf(this.state.attachmentData))
+        : null;
+
+      if (current?.latitude !== latitude || current?.longitude !== longitude) {
+        return;
+      }
+
+      this.setState({
+        unlockPlace: address ? { latitude, longitude, address } : null,
+      });
+    };
+
+    const cached = this.geosearchAddressCache.get({ latitude, longitude });
+    if (cached !== undefined) {
+      showIfCurrent(shortAddress(cached));
+      return;
+    }
+
+    const key = `${latitude},${longitude}`;
+    if (this.unlockAddressLookups.has(key)) {
+      return;
+    }
+    this.unlockAddressLookups.add(key);
+
+    try {
+      // Not debouncedGeosearch: debounce() resolves every pending call with
+      // the last call's response, and this lookup is not the user moving the
+      // map.
+      const data = await fetchGeosearchAddress({ latitude, longitude });
+      const { properties } = selectGeosearchFeature(data.features);
+      const address = formatGeosearchAddress(properties);
+      // A fallback says the city's address directory was unavailable, so the
+      // address may change once it answers: show it, but do not keep it.
+      if (!data.fellBackToTopResult) {
+        this.geosearchAddressCache.set({ latitude, longitude, address });
+      }
+      showIfCurrent(shortAddress(address));
+    } catch (err) {
+      // The hint is only a hint: a failed lookup leaves it out, and the
+      // report can still be submitted.
+      console.error(err);
+    } finally {
+      this.unlockAddressLookups.delete(key);
+    }
+  };
+
+  // Whether `setCoords` would name a place at these coordinates. A place
+  // outside the city has no address to return to: unchecking the box would
+  // show the out-of-NYC error message instead.
+  placeIsInNyc = ({ latitude, longitude }) => {
+    const lookup = new PolygonLookup(
+      this.props.boroughBoundariesFeatureCollection,
+    );
+    return isPointInNycMemoized({ lookup, end: { latitude, longitude } });
+  };
+
   // Unchecking the lock asks the photos where the report was. The lock held
   // the place they would have given, so with the lock gone that place is what
   // the report shows -- the same place it would have had without the box. A
@@ -2082,6 +2820,12 @@ class Home extends React.Component {
 
   dismissWithholdNotice = () => {
     this.setState({ hasSeenWithholdNotice: true }, () =>
+      debouncedSavePersistentStateToCookie(this),
+    );
+  };
+
+  dismissPotholesNotice = () => {
+    this.setState({ hasSeenPotholesNotice: true }, () =>
       debouncedSavePersistentStateToCookie(this),
     );
   };
@@ -2173,6 +2917,16 @@ class Home extends React.Component {
   handleDocumentKeyDown = event => {
     if (event.key === 'Escape' && this.state.isMapOpen) {
       this.setState({ isMapOpen: false });
+    }
+
+    // `Command-Enter` does what the Submit button does. The button reports
+    // whether it is enabled, so the shortcut follows the same rules.
+    if (event.metaKey && event.key === 'Enter') {
+      const submitButton = this.submitButtonRef.current;
+      if (submitButton && !submitButton.disabled) {
+        event.preventDefault();
+        submitButton.click();
+      }
     }
   };
 
@@ -2323,6 +3077,7 @@ class Home extends React.Component {
         withhold_contact_info_from_nypd: false,
         receive_nypd_sr_updates_by_email: false,
         hasSeenWithholdNotice: false,
+        hasSeenPotholesNotice: false,
         submissions: [],
         isEditProfileOpen: false,
         isPreferencesOpen: false,
@@ -2432,14 +3187,17 @@ class Home extends React.Component {
   };
 
   findMatchingPlateThumbnail() {
+    const plate = normalizePlate(this.state.plate);
+
+    if (!plate) {
+      return null;
+    }
+
     let bestPlateCropDataUrl = null;
     let bestConfidence = -1;
     for (const data of Object.values(this.state.plateDataByAttachmentName)) {
       for (const result of data.results || []) {
-        if (
-          result.plate?.toUpperCase() === this.state.plate?.toUpperCase() &&
-          result.plateCropDataUrl
-        ) {
+        if (normalizePlate(result.plate) === plate && result.plateCropDataUrl) {
           // The same plate can be detected in multiple photos (or multiple
           // times in one photo). Show the crop beside the plate input that
           // Plate Recognizer read with the most confidence, since that is the
@@ -2609,6 +3367,35 @@ class Home extends React.Component {
                   </div>
                 </div>
 
+                {/* One-time announcement for the pothole flow, until
+                dismissed. Only meaningful when the feature is enabled and
+                the visitor can actually file a report. */}
+                {this.isLoggedIn() &&
+                  this.props.enablePotholes &&
+                  !this.state.hasSeenPotholesNotice && (
+                    <div
+                      role="status"
+                      className={homeStyles['potholes-notice-banner']}
+                    >
+                      <span>New: you can now report potholes as well</span>
+                      <span className={homeStyles['user-actions']}>
+                        <a
+                          href="/potholes"
+                          className={homeStyles['potholes-notice-link']}
+                        >
+                          Report a pothole
+                        </a>
+                        <button
+                          type="button"
+                          className={homeStyles['status-bar-btn']}
+                          onClick={this.dismissPotholesNotice}
+                        >
+                          Dismiss
+                        </button>
+                      </span>
+                    </div>
+                  )}
+
                 {/* One-time notice about the withhold checkbox, until dismissed
                 or the box is checked. Not sticky: the non-production banner
                 above owns the sticky spot. */}
@@ -2696,7 +3483,9 @@ class Home extends React.Component {
                           onChange={this.handleInputChange}
                         />{' '}
                         I&apos;m willing to testify at a hearing, which can be
-                        done by phone.
+                        done by phone. Selecting this is required if you want
+                        cabbies to get fined for their violations, but you
+                        likely won&apos;t have to testify.
                       </label>
 
                       <label htmlFor="can_be_shared_publicly">
@@ -3078,7 +3867,9 @@ class Home extends React.Component {
                           onChange={this.handleInputChange}
                         />{' '}
                         I&apos;m willing to testify at a hearing, which can be
-                        done by phone.
+                        done by phone. Selecting this is required if you want
+                        cabbies to get fined for their violations, but you
+                        likely won&apos;t have to testify.
                       </label>
                       <button
                         type="submit"
@@ -3340,8 +4131,12 @@ class Home extends React.Component {
                             }),
                             () => {
                               // The report has the photos now: nothing on the
-                              // page shows them, so their bytes can go.
+                              // page shows them, so their bytes can go, and so
+                              // can the readings that described them.
                               submittedPhotos.forEach(releaseBlobUrl);
+                              submittedPhotos.forEach(file =>
+                                this.photoReadings.delete(file),
+                              );
                             },
                           );
                           this.setLicensePlate({
@@ -3352,7 +4147,16 @@ class Home extends React.Component {
                             latitude: defaultLatitude,
                             longitude: defaultLongitude,
                           });
-                          Home.notifySuccess(
+                          // The filed report took its time with it. The next
+                          // report has no time of its own until its photos
+                          // give one, so it starts at now -- the time a
+                          // reloaded page shows. Keeping the filed report's
+                          // time left it in the field whenever the next
+                          // photo had none to give.
+                          this.setCreateDate({
+                            millisecondsSinceEpoch: Date.now(),
+                          });
+                          Home.notifySubmissionThanks(
                             <React.Fragment>
                               <p>Thanks for your submission!</p>
                               <p>
@@ -3381,20 +4185,24 @@ class Home extends React.Component {
                     }}
                   >
                     <fieldset disabled={this.state.isSubmitting}>
-                      <FileReaderInput
-                        multiple
-                        accept="image/*,video/*,.zip,application/zip,application/x-zip-compressed"
-                        as="buffer"
-                        onChange={this.handleAttachmentInput}
+                      <button
+                        type="button"
                         style={{
                           float: 'left',
                           margin: '1px',
                         }}
+                        onClick={() => this.attachmentInputRef.current?.click()}
                       >
-                        <button type="button" style={{ whiteSpace: 'wrap' }}>
-                          Add pictures/videos or a zip file
-                        </button>
-                      </FileReaderInput>
+                        Add pictures/videos or a zip file
+                      </button>
+                      <input
+                        ref={this.attachmentInputRef}
+                        type="file"
+                        multiple
+                        accept="image/*,video/*,.zip,application/zip,application/x-zip-compressed"
+                        style={{ display: 'none' }}
+                        onChange={this.handleAttachmentFileInput}
+                      />
 
                       <button
                         type="button"
@@ -3459,6 +4267,11 @@ class Home extends React.Component {
                                       position: 'relative',
                                       display: 'inline-block',
                                       maxWidth: '100%',
+                                      // The plate overlays stack inside this
+                                      // wrapper, not against the page. Their
+                                      // z-index would otherwise paint over the
+                                      // map modal, whose overlay has none.
+                                      isolation: 'isolate',
                                     }}
                                   >
                                     <a
@@ -3506,26 +4319,16 @@ class Home extends React.Component {
                                     })}
                                   </div>
 
-                                  <button
-                                    type="button"
+                                  <TrashButton
+                                    label={`Delete ${name}`}
                                     style={{
                                       position: 'absolute',
                                       top: 0,
                                       right: 0,
-                                      padding: 0,
                                       margin: '1px',
-                                      color: 'red', // Ubuntu Chrome shows black otherwise
-                                      background: 'white',
                                     }}
                                     onClick={() => this.removeAttachment(name)}
-                                  >
-                                    <span
-                                      role="img"
-                                      aria-label="Delete photo/video"
-                                    >
-                                      ❌
-                                    </span>
-                                  </button>
+                                  />
                                 </div>
                               );
                             })}
@@ -3564,17 +4367,22 @@ class Home extends React.Component {
                                   // what that value is.
                                   placeholder={UNKNOWN_PLATE}
                                   onChange={event => {
-                                    const plate = upperCaseInputValueInPlace(
-                                      event.target,
-                                    );
+                                    const plate =
+                                      normalizePlateInputValueInPlace(
+                                        event.target,
+                                      );
+                                    const results =
+                                      this.state.allPlateData?.results;
                                     const matchedResult =
-                                      this.state.allPlateData?.results?.find(
-                                        r => r.plate?.toUpperCase() === plate,
+                                      plate &&
+                                      results?.find(
+                                        r => normalizePlate(r.plate) === plate,
                                       );
                                     const licenseState = matchedResult
                                       ? getLicenseStateFromPlateResult(
                                           matchedResult,
-                                        )
+                                        ) ||
+                                        licenseStateForPlate(results, plate)
                                       : null;
                                     this.setLicensePlate({
                                       plate,
@@ -3587,7 +4395,7 @@ class Home extends React.Component {
                                   {this.state.allPlateData?.results?.map(
                                     result => (
                                       <option
-                                        value={result.plate?.toUpperCase()}
+                                        value={normalizePlate(result.plate)}
                                       />
                                     ),
                                   )}
@@ -3647,7 +4455,7 @@ class Home extends React.Component {
                             <select
                               value={this.state.typeofcomplaint}
                               name="typeofcomplaint"
-                              onChange={this.handleInputChange}
+                              onChange={this.handleTypeChange}
                             >
                               {this.props.typeofcomplaintValues.map(
                                 typeofcomplaint => (
@@ -3658,6 +4466,11 @@ class Home extends React.Component {
                                     {typeofcomplaint}
                                   </option>
                                 ),
+                              )}
+                              {this.props.enablePotholes && (
+                                <option value={POTHOLE_TYPE_OPTION}>
+                                  Pothole (opens a new tab)
+                                </option>
                               )}
                             </select>
                           </label>
@@ -3673,12 +4486,8 @@ class Home extends React.Component {
                                 width: '100%',
                               }}
                             >
-                              {this.state.formatted_address
-                                ? this.state.formatted_address
-                                    .split(', ')
-                                    .slice(0, 2)
-                                    .join(', ')
-                                : 'Click to choose address on map'}
+                              {shortAddress(this.state.formatted_address) ||
+                                'Click to choose address on map'}
                             </button>
                           </label>
 
@@ -3691,6 +4500,18 @@ class Home extends React.Component {
                               onChange={this.handleInputChange}
                             />{' '}
                             Reuse this address
+                            {this.state.isLocationLocked &&
+                              this.state.unlockPlace &&
+                              (this.state.unlockPlace.latitude !==
+                                this.state.latitude ||
+                                this.state.unlockPlace.longitude !==
+                                  this.state.longitude) && (
+                                <React.Fragment>
+                                  {' '}
+                                  (uncheck to return to:{' '}
+                                  {this.state.unlockPlace.address})
+                                </React.Fragment>
+                              )}
                           </label>
 
                           <Modal
@@ -3741,6 +4562,20 @@ class Home extends React.Component {
                               }}
                               onDragEnd={() => {
                                 this.isDragging = false;
+                                // `onCenterChanged` skips the NYC-boundary
+                                // check while dragging, and geosearch is
+                                // debounced. Settle the place once the drag is
+                                // over: one boundary check and one address.
+                                const latitude = this.mapRef.getCenter().lat();
+                                const longitude = this.mapRef.getCenter().lng();
+                                this.setCoords(
+                                  {
+                                    latitude,
+                                    longitude,
+                                    addressProvenance: '(manually set)',
+                                  },
+                                  { fromMap: true },
+                                );
                               }}
                               onAutocompleteMounted={
                                 this.handleAutocompleteMounted
@@ -3863,6 +4698,7 @@ class Home extends React.Component {
                                 this.state.attachmentData,
                               ) && <p>{TOO_MANY_ATTACHMENTS_MESSAGE}</p>}
                               <button
+                                ref={this.submitButtonRef}
                                 type="submit"
                                 disabled={
                                   this.state.isSubmitting ||
@@ -3915,6 +4751,7 @@ class Home extends React.Component {
                       <PreviousSubmissionsList
                         submissions={this.state.submissions}
                         onDeleteSubmission={this.onDeleteSubmission}
+                        onEditSubmission={this.onEditSubmission}
                         isLoading={this.state.isPreviousSubmissionsLoading}
                         hasLoadedPreviousSubmissions={
                           this.state.hasLoadedPreviousSubmissions
@@ -3940,29 +4777,7 @@ class Home extends React.Component {
                   </a>
                 </div>
 
-                {this.props.commitHash && (
-                  <div
-                    style={{
-                      clear: 'both',
-                      textAlign: 'center',
-                      fontSize: '0.75rem',
-                      color: '#999',
-                      paddingTop: '1rem',
-                    }}
-                  >
-                    <a
-                      href={`https://github.com/josephfrazier/reported-web/commit/${this.props.commitHash}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      // marx.css colours anchors blue and strips their underline,
-                      // so keep the footer's grey and put the underline back to
-                      // mark the hash as a link.
-                      style={{ color: 'inherit', textDecoration: 'underline' }}
-                    >
-                      {this.props.commitHash}
-                    </a>
-                  </div>
-                )}
+                <CommitFooter commitHash={this.props.commitHash} />
               </main>
             </div>
           </div>
@@ -3980,6 +4795,7 @@ Home.propTypes = {
   showParseServerBanner: PropTypes.bool,
   reviewAppUrl: PropTypes.string,
   reviewAppLabel: PropTypes.string,
+  enablePotholes: PropTypes.bool,
   initialState: PropTypes.object,
 };
 
@@ -3989,131 +4805,88 @@ Home.defaultProps = {
   showParseServerBanner: false,
   reviewAppUrl: undefined,
   reviewAppLabel: undefined,
+  enablePotholes: false,
   initialState: null,
 };
 
-// Google's SearchBox widget cannot keep its predictions inside a region: the
-// `bounds` option only biases them, so a search for a name that also occurs
-// outside NYC (e.g. "Foodtown van") still offers the out-of-town matches. The
-// Autocomplete widget accepts the same bounds and, with `strictBounds`, uses
-// them as a filter rather than a hint, so the list holds NYC locations only.
-const NYC_BOUNDS = {
-  east: -73.700272,
-  north: 40.915256,
-  south: 40.496044,
-  west: -74.255735,
-};
-
-export class NycAddressAutocomplete extends React.Component {
+export class MyMapComponentBase extends React.Component {
   constructor(props) {
     super(props);
-    // A map control is a plain DOM node, so render the input into a container
-    // of our own, then hand it to the map once the map has mounted and its
-    // control containers exist.
-    this.containerElement = document.createElement('div');
+    const { position } = props;
+    this.state = {
+      dragging: false,
+      center: { lat: position.lat, lng: position.lng },
+    };
   }
 
-  componentDidMount() {
-    const { onAutocompleteMounted, onPlacesChanged } = this.props;
-    this.input = this.containerElement.querySelector('input');
-    const autocomplete = new window.google.maps.places.Autocomplete(
-      this.input,
-      {
-        bounds: NYC_BOUNDS,
-        componentRestrictions: { country: 'us' },
-        strictBounds: true,
-      },
-    );
-    autocomplete.addListener('place_changed', onPlacesChanged);
-    onAutocompleteMounted(autocomplete);
-    this.controls =
-      this.context[MAP].controls[window.google.maps.ControlPosition.TOP_LEFT];
-    this.controls.push(this.input);
-  }
-
-  componentWillUnmount() {
-    // React removes the input from `containerElement` as it unmounts, so put
-    // the input back in there before that happens.
-    const index = this.controls.getArray().indexOf(this.input);
-    if (index !== -1) {
-      this.containerElement.appendChild(this.controls.removeAt(index));
+  // `react-google-maps` calls `map.setCenter()` whenever the `center` prop is
+  // a different object, and calling it during a drag cancels the drag: the map
+  // moves a little, snaps back, and the user has to start again. Home updates
+  // `position` on every `center_changed`, so hold `center` still while the user
+  // drags; the marker still follows `position`. After the drag, take the
+  // position again so a new place can move the map.
+  static getDerivedStateFromProps({ position }, state) {
+    if (state.dragging) {
+      return null;
     }
+
+    const { center } = state;
+    if (center && center.lat === position.lat && center.lng === position.lng) {
+      return null;
+    }
+
+    return { center: { lat: position.lat, lng: position.lng } };
   }
+
+  handleDragStart = () => {
+    // Run the caller's handler first: it marks the drag in Home, which the
+    // final center change needs.
+    this.props.onDragStart();
+    this.setState({ dragging: true });
+  };
+
+  handleDragEnd = () => {
+    // The caller stores the final center before the held center is released.
+    this.props.onDragEnd();
+    this.setState({ dragging: false });
+  };
 
   render() {
-    const { onSearchInputMounted } = this.props;
+    const {
+      position,
+      onRef,
+      onCenterChanged,
+      onAutocompleteMounted,
+      onSearchInputMounted,
+      onPlacesChanged,
+    } = this.props;
 
-    return ReactDOM.createPortal(
-      <input
-        ref={onSearchInputMounted}
-        type="text"
-        placeholder="Search..."
-        style={{
-          boxSizing: `border-box`,
-          border: `1px solid transparent`,
-          width: `calc(100% - 50px)`,
-          height: `32px`,
-          marginTop: `6px`,
-          padding: `0 12px`,
-          borderRadius: `3px`,
-          boxShadow: `0 2px 6px rgba(0, 0, 0, 0.3)`,
-          fontSize: `16px`,
-          outline: `none`,
-          textOverflow: `ellipses`,
+    return (
+      <GoogleMap
+        defaultZoom={16}
+        center={this.state.center}
+        ref={onRef}
+        onCenterChanged={onCenterChanged}
+        onDragStart={this.handleDragStart}
+        onDragEnd={this.handleDragEnd}
+        options={{
+          mapTypeControl: false,
+          zoomControl: true,
+          gestureHandling: 'greedy',
         }}
-      />,
-      this.containerElement,
+      >
+        <Marker position={position} />
+        <NycAddressAutocomplete
+          onAutocompleteMounted={onAutocompleteMounted}
+          onSearchInputMounted={onSearchInputMounted}
+          onPlacesChanged={onPlacesChanged}
+        />
+      </GoogleMap>
     );
   }
 }
 
-NycAddressAutocomplete.propTypes = {
-  onAutocompleteMounted: PropTypes.func.isRequired,
-  onSearchInputMounted: PropTypes.func.isRequired,
-  onPlacesChanged: PropTypes.func.isRequired,
-};
-
-NycAddressAutocomplete.contextTypes = {
-  [MAP]: PropTypes.object,
-};
-
-const MyMapComponentPure = props => {
-  const {
-    position,
-    onRef,
-    onCenterChanged,
-    onDragStart,
-    onDragEnd,
-    onAutocompleteMounted,
-    onSearchInputMounted,
-    onPlacesChanged,
-  } = props;
-
-  return (
-    <GoogleMap
-      defaultZoom={16}
-      center={position}
-      ref={onRef}
-      onCenterChanged={onCenterChanged}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      options={{
-        mapTypeControl: false,
-        zoomControl: true,
-        gestureHandling: 'greedy',
-      }}
-    >
-      <Marker position={position} />
-      <NycAddressAutocomplete
-        onAutocompleteMounted={onAutocompleteMounted}
-        onSearchInputMounted={onSearchInputMounted}
-        onPlacesChanged={onPlacesChanged}
-      />
-    </GoogleMap>
-  );
-};
-
-MyMapComponentPure.propTypes = {
+MyMapComponentBase.propTypes = {
   position: PropTypes.shape({
     lat: PropTypes.number.isRequired,
     lng: PropTypes.number.isRequired,
@@ -4148,6 +4921,6 @@ const MyMapComponent = compose(
   }),
   withScriptjs,
   withGoogleMap,
-)(MyMapComponentPure);
+)(MyMapComponentBase);
 
 export default withStyles(marx, homeStyles, toastifyStyles)(Home);

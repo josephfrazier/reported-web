@@ -423,6 +423,14 @@ class Potholes extends React.Component {
       if (!this.mounted) {
         return false;
       }
+      // The request log has only an IP; this gives Sentry a stable id for
+      // counting unique signed-in visitors.
+      console.info({
+        feature: 'potholes',
+        event: 'page_view',
+        route: '/potholes',
+        userId: data.id,
+      });
       const storedContact = readStoredContact(data.id);
       this.setState(state => ({
         loggedIn: true,

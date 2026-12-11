@@ -100,4 +100,17 @@ describe('handlePromiseRejection', () => {
 
     expect(consoleError).toHaveBeenCalledWith({ error });
   });
+
+  test('logs the request path when the response has one', () => {
+    const res = fakeResponse();
+    res.req = { path: '/api/submissions' };
+    const error = new Error('boom');
+
+    handlePromiseRejection(res)(error);
+
+    expect(consoleError).toHaveBeenCalledWith({
+      path: '/api/submissions',
+      error,
+    });
+  });
 });

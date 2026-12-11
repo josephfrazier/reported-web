@@ -64,6 +64,7 @@ const context = {
   reviewAppLabel: window.App.reviewAppLabel,
   cookies,
   sessionPresent: window.App.sessionPresent,
+  enablePotholes: window.App.enablePotholes,
 };
 
 // insertCss function for client-side rendering

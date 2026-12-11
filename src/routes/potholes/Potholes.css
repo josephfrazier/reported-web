@@ -1,0 +1,436 @@
+.root {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 16px 64px;
+}
+
+.intro h1 {
+  margin: 0 0 8px;
+  font-size: 1.75rem;
+}
+
+.intro p {
+  margin: 0 0 20px;
+  color: #444;
+  line-height: 1.5;
+}
+
+.card {
+  border: 1px solid #d8d8d8;
+  border-radius: 10px;
+  padding: 20px;
+  margin-bottom: 20px;
+  background: #fff;
+}
+
+.card h2 {
+  margin: 0 0 12px;
+  font-size: 1.15rem;
+}
+
+.section {
+  border: 0;
+  margin: 0 0 20px;
+  padding: 0;
+}
+
+.section legend {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.field label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+
+.field input,
+.field select {
+  padding: 8px 10px;
+  border: 1px solid #bbb;
+  border-radius: 6px;
+  font-size: 1rem;
+  background: #fff;
+}
+
+.field input:focus,
+.field select:focus {
+  outline: 2px solid #1f6feb;
+  outline-offset: 1px;
+}
+
+.field-label {
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+
+.map {
+  height: 320px;
+  margin-top: 4px;
+  border: 1px solid #d8d8d8;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.map-canvas {
+  position: relative;
+  height: 100%;
+}
+
+.map-view {
+  position: absolute;
+  inset: 0;
+  user-select: none;
+}
+
+.map-view canvas,
+.map-pin svg {
+  -webkit-user-drag: none;
+}
+
+.map-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: #f4f4f4;
+  color: #555;
+}
+
+.map-pin {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  filter: drop-shadow(0 2px 2px rgb(0 0 0 / 35%));
+}
+
+.map-error {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  z-index: 4;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: #fff;
+  color: #b42318;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 20%);
+}
+
+.address-search {
+  position: absolute;
+  top: 8px;
+  right: 44px;
+  left: 8px;
+  z-index: 3;
+}
+
+.address-search-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #d8d8d8;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 20%);
+  font-size: 16px;
+  outline: none;
+}
+
+.address-search-input:focus {
+  border-color: #0969da;
+}
+
+.address-search-results {
+  max-height: 220px;
+  margin: 4px 0 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  border: 1px solid #d8d8d8;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 20%);
+  list-style: none;
+}
+
+.address-search-result,
+.address-search-result-active {
+  padding: 8px 10px;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.address-search-result-active {
+  background: #eef4ff;
+}
+
+.address-search-error {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #fff;
+  color: #b42318;
+  font-size: 13px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 20%);
+}
+
+.location-summary {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-left: 4px solid #1a7f37;
+  background: #f2fbf5;
+}
+
+.location-loading {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-left: 4px solid #d8d8d8;
+  background: #f7f7f7;
+  color: #555;
+}
+
+.provenance {
+  color: #666;
+  font-size: 0.9em;
+  font-weight: normal;
+}
+
+.hint {
+  color: #666;
+  font-size: 0.85rem;
+}
+
+.photo-input {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.photo-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.photo {
+  position: relative;
+  width: 120px;
+  height: 120px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #d8d8d8;
+  background: #f4f4f4;
+}
+
+.photo a {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: zoom-in;
+}
+
+.photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.photo button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  border: 0;
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+  background: rgb(0 0 0 / 65%);
+  color: #fff;
+  line-height: 1;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.submit,
+.login-button {
+  border: 0;
+  border-radius: 6px;
+  padding: 10px 18px;
+  background: #1f6feb;
+  color: #fff;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.submit:disabled,
+.login-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.error {
+  color: #b00020;
+  margin: 12px 0 0;
+  white-space: pre-wrap;
+}
+
+.notice {
+  color: #555;
+  margin: 12px 0 0;
+}
+
+.job-list {
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 4px;
+  overscroll-behavior: contain;
+}
+
+.job {
+  border-left: 4px solid #1f6feb;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  background: #f7f9fc;
+}
+
+.job h3 {
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+
+.job p {
+  margin: 4px 0;
+}
+
+.job-summary {
+  color: #555;
+  font-size: 0.9rem;
+}
+
+.job a {
+  color: #1f6feb;
+}
+
+.job-screenshot {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  margin-top: 8px;
+  border: 1px solid #d8d8d8;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.job-photos {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.job-photos a {
+  display: block;
+  cursor: zoom-in;
+}
+
+.job-photos img {
+  display: block;
+  width: 72px;
+  height: 72px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.job-done {
+  border-left-color: #1a7f37;
+  background: #f2fbf5;
+}
+
+.job-warning {
+  border-left-color: #b26a00;
+  background: #fff8ec;
+}
+
+.job-error {
+  border-left-color: #b00020;
+  background: #fdf2f4;
+}
+
+.spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 8px;
+  border: 2px solid #c9d6ea;
+  border-top-color: #1f6feb;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  vertical-align: -2px;
+}
+
+.map-loading .spinner {
+  margin-right: 0;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.login-links {
+  margin-top: 14px;
+  color: #555;
+  font-size: 0.9rem;
+}
+
+.login-links a {
+  color: #1f6feb;
+}
+
+@media (width <= 560px) {
+  .field-row {
+    grid-template-columns: 1fr;
+  }
+
+  .map {
+    height: 240px;
+  }
+
+  .job-list {
+    max-height: 260px;
+  }
+}

@@ -53,7 +53,7 @@
     "fflate": "^0.8.3",
     "file-extension": "^4.0.5",
     "force-ssl-heroku": "^1.0.2",
-    "history": "^4.7.2",
+    "history": "^5.3.0",
     "image-extensions": "^1.1.0",
     "isomorphic-style-loader": "^6.0.0",
     "json-stringify-safe": "^5.0.1",

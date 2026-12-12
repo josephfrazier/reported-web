@@ -5,12 +5,31 @@
         "SHOW_PARSE_SERVER_BANNER": {
           "description": "Show the NOT PRODUCTION banner on the home page, displaying whichever Parse server this app is actually configured to use. Set only for review apps, never production.",
           "value": "true"
+        },
+        "ENABLE_POTHOLES": {
+          "description": "Expose the /potholes route. Enabled on review apps so the flow can be tested; production sets it when ready.",
+          "value": "true"
+        },
+        "POTHOLES_FINAL_SUBMIT": {
+          "description": "Actually click the final DOT submit button. Keep false on review apps so tests never file a real complaint.",
+          "value": "false"
+        },
+        "POTHOLES_UNLIMITED_EMAILS": {
+          "description": "Comma-separated account emails that bypass the pothole queue and daily limits, for testing.",
+          "value": "1212jtraceur@gmail.com"
+        },
+        "PLAYWRIGHT_BROWSERS_PATH": {
+          "description": "Where the build installs Playwright browsers. This must be outside node_modules so Heroku's devDependency prune does not delete them.",
+          "value": "/app/playwright-browsers"
         }
       }
     }
   },
   "stack": "heroku-26",
   "buildpacks": [
+    {
+      "url": "https://github.com/heroku/heroku-buildpack-apt"
+    },
     {
       "url": "heroku/nodejs"
     }

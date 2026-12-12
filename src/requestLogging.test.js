@@ -100,6 +100,25 @@ describe('requestLogging', () => {
     );
   });
 
+  test('leaves Sentry uptime monitor checks out of the log', () => {
+    const req = {
+      method: 'GET',
+      path: '/',
+      ip: '35.237.134.233',
+      headers: {
+        'user-agent':
+          'SentryUptimeBot/1.0 (+http://docs.sentry.io/product/alerts/uptime-monitoring/)',
+      },
+    };
+    const res = fakeResponse();
+
+    requestLogging(req, res, () => {});
+    res.emit('finish');
+
+    expect(debug).not.toHaveBeenCalled();
+    expect(sentryLog).not.toHaveBeenCalled();
+  });
+
   test('keeps the submissions-map polygon and drops other query strings', () => {
     const polygon =
       '40.700000,-74.000000;40.710000,-74.010000;40.720000,-74.020000';

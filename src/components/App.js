@@ -27,6 +27,8 @@ const ContextType = {
   // state cookie by the SSR render (src/routes/home/index.js). Absent on
   // the client, where the freshly-written cookie is the newer truth.
   sessionUserFields: PropTypes.object,
+  // Whether this deployment exposes /potholes. Comes from ENABLE_POTHOLES.
+  enablePotholes: PropTypes.bool,
 };
 
 /**

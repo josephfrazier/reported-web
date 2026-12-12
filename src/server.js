@@ -66,6 +66,9 @@ import readLicenseViaALPR from './alpr.js';
 import getReviewAppSource from './getReviewAppSource.js';
 import { relayEnvelope } from './sentryTunnel.js';
 import requestLogging from './requestLogging.js';
+import createJobQueue from './potholes/jobQueue.js';
+import installPotholesApi from './potholes/potholesApi.js';
+import submitPothole from './potholes/submitPothole.js';
 
 // `process.env.BUILD_COMMIT` is not a config var: the build replaces it with
 // the commit it compiled (see tools/webpack.config.js), so a deployed app
@@ -121,6 +124,10 @@ const {
   SHOW_PARSE_SERVER_BANNER,
   HEROKU_RELEASE_VERSION,
   PLATERECOGNIZER_TOKEN_LIST,
+  ENABLE_POTHOLES,
+  POTHOLES_FINAL_SUBMIT,
+  POTHOLES_UNLIMITED_EMAILS,
+  POTHOLES_QUEUE_MAX_WAITING,
 } = process.env;
 
 // http://docs.parseplatform.org/js/guide/#getting-started
@@ -140,10 +147,30 @@ Parse.serverURL = PARSE_SERVER_URL;
 // live PARSE_SERVER_URL config var.
 const showParseServerBanner = !!SHOW_PARSE_SERVER_BANNER;
 
+// The pothole route and jobs. `ENABLE_POTHOLES` exposes the page and API;
+// `POTHOLES_FINAL_SUBMIT` additionally allows the final DOT submit click, so
+// a review app can walk the wizard without filing a real complaint. Accounts
+// in `POTHOLES_UNLIMITED_EMAILS` skip the queue and daily limits for testing.
+const enablePotholes = ENABLE_POTHOLES === 'true';
+const potholesFinalSubmit = POTHOLES_FINAL_SUBMIT === 'true';
+const potholesUnlimitedEmails = (POTHOLES_UNLIMITED_EMAILS || '')
+  .split(',')
+  .map(email => email.trim().toLowerCase())
+  .filter(Boolean);
+const potholesQueueMaxWaiting = Number(POTHOLES_QUEUE_MAX_WAITING) || 10;
+
 // The pull request or branch this deployment came from, so the banner can
 // link back to it. Heroku sets these config vars on review apps only, so
 // production and local runs show the banner without a link.
 const { url: reviewAppUrl, label: reviewAppLabel } = getReviewAppSource() || {};
+
+// The queue lives in this process: one Chromium at a time, in-memory state.
+// A restart loses queued/running jobs, and polling them then 404s.
+const potholesQueue = createJobQueue({
+  driver: args => submitPothole({ ...args, finalSubmit: potholesFinalSubmit }),
+  releaseUploads,
+  maxWaiting: potholesQueueMaxWaiting,
+});
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -327,6 +354,14 @@ app.use('/api/geosearch', (req, res) => {
   geosearch({ lat, long, address })
     .then(body => res.json(body))
     .catch(handlePromiseRejection(res));
+});
+
+installPotholesApi(app, {
+  queue: potholesQueue,
+  enabled: enablePotholes,
+  authenticateRequest,
+  handlePromiseRejection,
+  unlimitedEmails: potholesUnlimitedEmails,
 });
 
 app.use('/submissions', (req, res) => {
@@ -772,6 +807,7 @@ app.get('/{*splat}', async (req, res, next) => {
       cookies,
       sessionPresent,
       sessionUserFields,
+      enablePotholes,
       // The twins below are wild, be careful!
       pathname: req.path,
       query: req.query,
@@ -816,6 +852,7 @@ app.get('/{*splat}', async (req, res, next) => {
       // The session cookie is HttpOnly, so the client cannot read it; this is
       // how hydration learns the request was logged in.
       sessionPresent,
+      enablePotholes,
     };
 
     const html = ReactDOM.renderToStaticMarkup(<Html {...data} />);

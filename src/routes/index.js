@@ -18,6 +18,12 @@ const routes = {
       load: () => import(/* webpackChunkName: 'home' */ './home/index.js'),
     },
 
+    {
+      path: '/potholes',
+      load: () =>
+        import(/* webpackChunkName: 'potholes' */ './potholes/index.js'),
+    },
+
     // Wildcard routes, e.g. { path: '(.*)', ... } (must go last)
     {
       path: '(.*)',

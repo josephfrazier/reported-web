@@ -86,6 +86,7 @@ const context = {
   reviewAppLabel: window.App.reviewAppLabel,
   cookies,
   sessionPresent: window.App.sessionPresent,
+  enablePotholes: window.App.enablePotholes,
 };
 
 // insertCss function for client-side rendering
@@ -210,7 +211,7 @@ async function onLocationChange(location, action) {
 
 // Handle client-side navigation by using HTML5 History API
 // For more information visit https://github.com/mjackson/history#readme
-history.listen(onLocationChange);
+history.listen(({ location, action }) => onLocationChange(location, action));
 onLocationChange(currentLocation);
 
 // Enable Hot Module Replacement (HMR)

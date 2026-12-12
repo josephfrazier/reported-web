@@ -151,6 +151,10 @@ const debouncedSavePersistentStateToCookie = debounce(self => {
 const defaultLatitude = 40.7128;
 const defaultLongitude = -74.006;
 
+// A sentinel option in the Type dropdown. Selecting it opens the pothole
+// form in a new tab instead of changing the report type.
+const POTHOLE_TYPE_OPTION = '__report_pothole__';
+
 // adapted from https://www.bignerdranch.com/blog/dont-over-react/
 // The object URL of each photo the page shows. One photo, one URL.
 //
@@ -1529,6 +1533,7 @@ class Home extends React.Component {
       isLocationLocked: false,
       isPreviousSubmissionsOpen: false,
       hasSeenWithholdNotice: false,
+      hasSeenPotholesNotice: false,
       loginSuccessful: false,
     };
 
@@ -5161,6 +5166,21 @@ class Home extends React.Component {
     });
   };
 
+  // The Type dropdown's Pothole entry is a doorway to the separate pothole
+  // form, not a report type. Open it in a new tab and leave the select on the
+  // type it had, so the option is never submitted as one.
+  handleTypeChange = event => {
+    const { target } = event;
+    if (target.value !== POTHOLE_TYPE_OPTION) {
+      this.handleInputChange(event);
+      return;
+    }
+    // The select is controlled by state and this branch does not change the
+    // state, so put the DOM value back explicitly as well.
+    target.value = this.state.typeofcomplaint;
+    window.open('/potholes', '_blank', 'noopener,noreferrer');
+  };
+
   // The place unchecking the box would return the report to, with its
   // address: the newest located photo's, which is what `unlockLocation` gives
   // the form. The box shows it beside its text, so a camera whose first fix
@@ -5374,6 +5394,12 @@ class Home extends React.Component {
 
   dismissWithholdNotice = () => {
     this.setState({ hasSeenWithholdNotice: true }, () =>
+      debouncedSavePersistentStateToCookie(this),
+    );
+  };
+
+  dismissPotholesNotice = () => {
+    this.setState({ hasSeenPotholesNotice: true }, () =>
       debouncedSavePersistentStateToCookie(this),
     );
   };
@@ -5661,6 +5687,7 @@ class Home extends React.Component {
         withhold_contact_info_from_nypd: false,
         receive_nypd_sr_updates_by_email: false,
         hasSeenWithholdNotice: false,
+        hasSeenPotholesNotice: false,
         submissions: [],
         isEditProfileOpen: false,
         isPreferencesOpen: false,
@@ -6453,6 +6480,35 @@ class Home extends React.Component {
                     )}
                   </div>
                 </div>
+
+                {/* One-time announcement for the pothole flow, until
+                dismissed. Only meaningful when the feature is enabled and
+                the visitor can actually file a report. */}
+                {this.isLoggedIn() &&
+                  this.props.enablePotholes &&
+                  !this.state.hasSeenPotholesNotice && (
+                    <div
+                      role="status"
+                      className={homeStyles['potholes-notice-banner']}
+                    >
+                      <span>New: you can now report potholes as well</span>
+                      <span className={homeStyles['user-actions']}>
+                        <a
+                          href="/potholes"
+                          className={homeStyles['potholes-notice-link']}
+                        >
+                          Report a pothole
+                        </a>
+                        <button
+                          type="button"
+                          className={homeStyles['status-bar-btn']}
+                          onClick={this.dismissPotholesNotice}
+                        >
+                          Dismiss
+                        </button>
+                      </span>
+                    </div>
+                  )}
 
                 {/* One-time notice about the withhold checkbox, until dismissed
                 or the box is checked. Not sticky: the non-production banner
@@ -7471,7 +7527,7 @@ class Home extends React.Component {
                             <select
                               value={this.state.typeofcomplaint}
                               name="typeofcomplaint"
-                              onChange={this.handleInputChange}
+                              onChange={this.handleTypeChange}
                             >
                               {this.props.typeofcomplaintValues.map(
                                 typeofcomplaint => (
@@ -7482,6 +7538,11 @@ class Home extends React.Component {
                                     {typeofcomplaint}
                                   </option>
                                 ),
+                              )}
+                              {this.props.enablePotholes && (
+                                <option value={POTHOLE_TYPE_OPTION}>
+                                  Pothole (opens a new tab)
+                                </option>
                               )}
                             </select>
                           </label>
@@ -7805,6 +7866,7 @@ Home.propTypes = {
   showParseServerBanner: PropTypes.bool,
   reviewAppUrl: PropTypes.string,
   reviewAppLabel: PropTypes.string,
+  enablePotholes: PropTypes.bool,
   initialState: PropTypes.object,
 };
 
@@ -7814,6 +7876,7 @@ Home.defaultProps = {
   showParseServerBanner: false,
   reviewAppUrl: undefined,
   reviewAppLabel: undefined,
+  enablePotholes: false,
   initialState: null,
 };
 

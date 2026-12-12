@@ -183,6 +183,13 @@ const createSubmission = async ({
   // Explicitly include objectId so the client can pass it
   // back for delete/cancel operations (see #788)
   submissionValue.objectId = submission.id;
+  // The `user` attribute is encoded as the full account object, and Parse's
+  // JSON for a user includes its session token. The client already holds the
+  // session in its HttpOnly cookie, and the /submit handler logs this object,
+  // so the credential goes no further than here.
+  if (submissionValue.user && typeof submissionValue.user === 'object') {
+    delete submissionValue.user.sessionToken;
+  }
   return submissionValue;
 };
 

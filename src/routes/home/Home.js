@@ -1284,6 +1284,9 @@ class Home extends React.Component {
       isSubmitting: false,
       isPreviousSubmissionsLoading: false,
       hasLoadedPreviousSubmissions: false,
+      // How many submissions the account has in all, once a page has been
+      // fetched; null until then. See loadPreviousSubmissions.
+      previousSubmissionsTotal: null,
       allPlateData: null,
       vehicleInfoComponent: null,
       violationSummaryComponent: null,
@@ -2861,7 +2864,7 @@ class Home extends React.Component {
     }
 
     // Show the cached recent submissions (if any) immediately, then replace
-    // them with the fresh list once the fetch completes.
+    // them with the fresh page once the fetch completes.
     const cachedSubmissions = readCachedSubmissions();
     if (cachedSubmissions) {
       this.setState({
@@ -2874,20 +2877,67 @@ class Home extends React.Component {
       isPreviousSubmissionsLoading: true,
     });
 
-    // No body: the route reads none. It authenticates with the session cookie
-    // and answers with this reader's submissions. Handing it the form's state
-    // meant sending everything in it, files included, for a request that uses
-    // none of it.
+    // Only the page's starting row goes in the body: the route authenticates
+    // with the session cookie and answers with one page of this reader's
+    // submissions. Handing it the form's state meant sending everything in
+    // it, files included, for a request that uses none of it.
     axios
-      .post('/submissions')
+      .post('/submissions', { skip: 0 })
       .then(({ data }) => {
-        const { submissions } = data;
+        const { submissions, total } = data;
         this.setState({
           submissions,
+          previousSubmissionsTotal: total,
           isPreviousSubmissionsLoading: false,
           hasLoadedPreviousSubmissions: true,
         });
         writeCachedSubmissions(submissions);
+      })
+      .catch(error => {
+        this.setState({
+          isPreviousSubmissionsLoading: false,
+        });
+        Home.handleAxiosError(error);
+      });
+  };
+
+  // Append the next page of the previous submissions. The list's length is
+  // the page's starting row: every submission it holds is on the server too.
+  loadMorePreviousSubmissions = () => {
+    const {
+      submissions,
+      previousSubmissionsTotal,
+      isPreviousSubmissionsLoading,
+    } = this.state;
+
+    if (
+      isPreviousSubmissionsLoading ||
+      (previousSubmissionsTotal !== null &&
+        submissions.length >= previousSubmissionsTotal)
+    ) {
+      return;
+    }
+
+    this.setState({
+      isPreviousSubmissionsLoading: true,
+    });
+
+    axios
+      .post('/submissions', { skip: submissions.length })
+      .then(({ data }) => {
+        const { submissions: page, total } = data;
+        this.setState(state => {
+          // A report filed in another tab shifts the server's page boundary;
+          // keeping each objectId once stops a row from showing twice.
+          const known = new Set(state.submissions.map(sub => sub.objectId));
+          return {
+            submissions: state.submissions.concat(
+              page.filter(sub => !known.has(sub.objectId)),
+            ),
+            previousSubmissionsTotal: total,
+            isPreviousSubmissionsLoading: false,
+          };
+        });
       })
       .catch(error => {
         this.setState({
@@ -3082,6 +3132,7 @@ class Home extends React.Component {
         isEditProfileOpen: false,
         isPreferencesOpen: false,
         hasLoadedPreviousSubmissions: false,
+        previousSubmissionsTotal: null,
         loginSuccessful: false,
         ...extraState,
       },
@@ -3157,10 +3208,15 @@ class Home extends React.Component {
   getPreviousSubmissionsSummary = () => {
     const {
       submissions,
+      previousSubmissionsTotal,
       isPreviousSubmissionsLoading,
       hasLoadedPreviousSubmissions,
       isLoadPreviousSubmissionsEnabled,
     } = this.state;
+
+    if (previousSubmissionsTotal !== null) {
+      return previousSubmissionsTotal;
+    }
 
     if (submissions.length > 0) {
       // Cached submissions may be visible while the fresh list loads in the
@@ -4750,6 +4806,12 @@ class Home extends React.Component {
                         isLoading={this.state.isPreviousSubmissionsLoading}
                         hasLoadedPreviousSubmissions={
                           this.state.hasLoadedPreviousSubmissions
+                        }
+                        onLoadMore={this.loadMorePreviousSubmissions}
+                        hasMore={
+                          this.state.previousSubmissionsTotal !== null &&
+                          this.state.submissions.length <
+                            this.state.previousSubmissionsTotal
                         }
                       />
                     )}

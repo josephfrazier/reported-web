@@ -31,6 +31,8 @@ class PreviousSubmissionsList extends React.Component {
       this.props.isLoading !== nextProps.isLoading ||
       this.props.hasLoadedPreviousSubmissions !==
         nextProps.hasLoadedPreviousSubmissions ||
+      this.props.hasMore !== nextProps.hasMore ||
+      this.props.onLoadMore !== nextProps.onLoadMore ||
       this.state.isMounted !== nextState.isMounted
     );
   }
@@ -42,6 +44,8 @@ class PreviousSubmissionsList extends React.Component {
       onEditSubmission,
       isLoading,
       hasLoadedPreviousSubmissions,
+      hasMore,
+      onLoadMore,
     } = this.props;
 
     // Keep already-rendered (possibly cached) submissions visible while a
@@ -79,6 +83,11 @@ class PreviousSubmissionsList extends React.Component {
             </li>
           ))}
         </ul>
+        {hasMore && (
+          <button type="button" onClick={onLoadMore} disabled={isLoading}>
+            {isLoading ? 'Loading...' : 'Load more'}
+          </button>
+        )}
       </>
     );
   }
@@ -94,6 +103,8 @@ PreviousSubmissionsList.propTypes = {
   ).isRequired,
   onDeleteSubmission: PropTypes.func.isRequired,
   onEditSubmission: PropTypes.func.isRequired,
+  hasMore: PropTypes.bool.isRequired,
+  onLoadMore: PropTypes.func.isRequired,
 };
 
 export default PreviousSubmissionsList;

@@ -18,6 +18,8 @@ describe('PreviousSubmissionsList', () => {
     ],
     onDeleteSubmission: () => {},
     onEditSubmission: () => {},
+    hasMore: false,
+    onLoadMore: () => {},
   };
 
   const wrap = children => (
@@ -39,5 +41,45 @@ describe('PreviousSubmissionsList', () => {
   test('renders the CSV link after mounting on the client', () => {
     const tree = renderer.create(wrap(<PreviousSubmissionsList {...props} />));
     expect(tree.root.findAllByType(CSVLink)).toHaveLength(1);
+  });
+
+  test('offers Load more while another page exists and calls onLoadMore', () => {
+    const onLoadMore = jest.fn();
+    const tree = renderer.create(
+      wrap(
+        <PreviousSubmissionsList {...props} hasMore onLoadMore={onLoadMore} />,
+      ),
+    );
+
+    const button = tree.root.findByType('button');
+    expect(button.children).toEqual(['Load more']);
+
+    renderer.act(() => {
+      button.props.onClick();
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  test('disables Load more while the next page is loading', () => {
+    const tree = renderer.create(
+      wrap(
+        <PreviousSubmissionsList
+          {...props}
+          hasMore
+          isLoading
+          onLoadMore={() => {}}
+        />,
+      ),
+    );
+
+    const button = tree.root.findByType('button');
+    expect(button.props.disabled).toBe(true);
+    expect(button.children).toEqual(['Loading...']);
+  });
+
+  test('shows no Load more when there are no more pages', () => {
+    const tree = renderer.create(wrap(<PreviousSubmissionsList {...props} />));
+
+    expect(tree.root.findAllByType('button')).toHaveLength(0);
   });
 });

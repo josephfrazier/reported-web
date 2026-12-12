@@ -364,10 +364,18 @@ installPotholesApi(app, {
   unlimitedEmails: potholesUnlimitedEmails,
 });
 
+// The Previous Submissions list asks for one page at a time. The page size is
+// fixed in getSubmissions.js and only the starting row comes from the client,
+// so a reader can walk their history without the response carrying all of it.
+// A missing or malformed skip means the first page.
 app.use('/submissions', (req, res) => {
-  getSubmissionsWithTasks({ authenticate: authenticateRequest(req, res) })
-    .then(submissions => {
-      res.json({ submissions });
+  const skip = Number(req.body?.skip);
+  getSubmissionsWithTasks({
+    authenticate: authenticateRequest(req, res),
+    skip: Number.isInteger(skip) && skip > 0 ? skip : 0,
+  })
+    .then(({ submissions, total }) => {
+      res.json({ submissions, total });
     })
     .catch(handlePromiseRejection(res));
 });

@@ -5216,10 +5216,10 @@ describe('Home', () => {
     });
   });
 
-  test('asks for the previous submissions without posting anything', async () => {
+  test('asks for the first page of previous submissions without posting the form state', async () => {
     const axiosPost = jest
       .spyOn(axios, 'post')
-      .mockResolvedValue({ data: { submissions: [] } });
+      .mockResolvedValue({ data: { submissions: [], total: 0 } });
     const consoleError = jest
       .spyOn(console, 'error')
       .mockImplementation(() => {});
@@ -5237,12 +5237,74 @@ describe('Home', () => {
     const call = axiosPost.mock.calls.find(([url]) => url === '/submissions');
 
     expect(call[0]).toBe('/submissions');
-    // The route reads no body: it authenticates with the session cookie and
-    // answers with this reader's submissions. It used to be handed the whole
-    // form state, and axios sends every `File` in a body as a multipart file
-    // part: with a plate picked off a photo in that state, the server's multer
-    // refused the request outright and the previous submissions never loaded.
-    expect(call[1]).toBeUndefined();
+    // Only the page's starting row goes in the body: the route authenticates
+    // with the session cookie. It used to be handed the whole form state, and
+    // axios sends every `File` in a body as a multipart file part: with a
+    // plate picked off a photo in that state, the server's multer refused the
+    // request outright and the previous submissions never loaded.
+    expect(call[1]).toEqual({ skip: 0 });
+
+    tree.unmount();
+    axiosPost.mockRestore();
+    consoleError.mockRestore();
+  });
+
+  test('appends the next page of previous submissions', async () => {
+    const firstPage = [
+      {
+        objectId: 'first',
+        reqnumber: '1',
+        timeofreport: '2026-01-02T00:00:00.000Z',
+      },
+    ];
+    const secondPage = [
+      {
+        objectId: 'second',
+        reqnumber: '2',
+        timeofreport: '2026-01-01T00:00:00.000Z',
+      },
+    ];
+    const axiosPost = jest
+      .spyOn(axios, 'post')
+      .mockImplementation((url, body) => {
+        if (url === '/submissions') {
+          return Promise.resolve({
+            data:
+              body.skip === 0
+                ? { submissions: firstPage, total: 2 }
+                : { submissions: secondPage, total: 2 },
+          });
+        }
+        return Promise.resolve({ data: {} });
+      });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    const homeRef = React.createRef();
+    let tree;
+    renderer.act(() => {
+      tree = renderHome({ initialState: { loginSuccessful: true }, homeRef });
+    });
+
+    await renderer.act(async () => {
+      await homeRef.current.loadPreviousSubmissions();
+    });
+    expect(homeRef.current.state.submissions).toEqual(firstPage);
+
+    await renderer.act(async () => {
+      await homeRef.current.loadMorePreviousSubmissions();
+    });
+
+    const calls = axiosPost.mock.calls.filter(
+      ([url]) => url === '/submissions',
+    );
+    expect(calls.map(([, body]) => body)).toEqual([{ skip: 0 }, { skip: 1 }]);
+    expect(homeRef.current.state.submissions).toEqual([
+      ...firstPage,
+      ...secondPage,
+    ]);
+    expect(homeRef.current.state.previousSubmissionsTotal).toBe(2);
 
     tree.unmount();
     axiosPost.mockRestore();

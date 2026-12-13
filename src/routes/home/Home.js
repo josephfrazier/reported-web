@@ -1613,14 +1613,21 @@ class Home extends React.Component {
             // page load before the background fetch replaces the cached list.
             removeCachedSubmission(objectId);
 
-            this.setState(
-              state => ({
-                submissions: state.submissions.filter(
-                  sub => sub.objectId !== objectId,
-                ),
-              }),
-              resolve,
-            );
+            this.setState(state => {
+              const submissions = state.submissions.filter(
+                sub => sub.objectId !== objectId,
+              );
+              const removed = submissions.length < state.submissions.length;
+              return {
+                submissions,
+                // The deleted row is gone from the account too, so the
+                // loaded/total pair stays honest.
+                previousSubmissionsTotal:
+                  removed && state.previousSubmissionsTotal !== null
+                    ? state.previousSubmissionsTotal - 1
+                    : state.previousSubmissionsTotal,
+              };
+            }, resolve);
           }),
       );
 
@@ -3215,7 +3222,11 @@ class Home extends React.Component {
     } = this.state;
 
     if (previousSubmissionsTotal !== null) {
-      return previousSubmissionsTotal;
+      // The loaded count and the account's total, so "Load more" shows what
+      // is left to walk through. An empty history reads as a plain 0.
+      return previousSubmissionsTotal === 0
+        ? 0
+        : `${submissions.length},${previousSubmissionsTotal}`;
     }
 
     if (submissions.length > 0) {
@@ -4179,6 +4190,12 @@ class Home extends React.Component {
                               submissions: [submission].concat(
                                 state.submissions,
                               ),
+                              // The new report is part of the account's total
+                              // now; keep the summary's pair honest.
+                              previousSubmissionsTotal:
+                                state.previousSubmissionsTotal === null
+                                  ? null
+                                  : state.previousSubmissionsTotal + 1,
                               allPlateData: null,
                               plateDataByAttachmentName: {},
                               vehicleInfoComponent: null,

@@ -63,15 +63,19 @@ class PreviousSubmissionsList extends React.Component {
         {this.state.isMounted && (
           <CSVLink
             separator="	"
+            filename="previous-submissions-loaded.csv"
             data={submissions.map(submission =>
               objectMap(submission, value =>
                 typeof value === 'object' ? JSON.stringify(value) : value,
               ),
             )}
           >
-            Download as CSV
+            Download loaded as CSV
           </CSVLink>
-        )}
+        )}{' '}
+        <a href="/submissions.csv" download="previous-submissions-all.csv">
+          Download all as CSV
+        </a>
         <ul>
           {submissions.map(submission => (
             <li key={submission.objectId}>

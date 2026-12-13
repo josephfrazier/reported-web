@@ -26,6 +26,7 @@ import { geosearch } from './geoclient.js';
 import getVehicleType from './getVehicleType.js';
 import srlookup from './srlookup.js';
 import getSubmissionsWithTasks from './getSubmissionsWithTasks.js';
+import submissionsCsv from './submissionsCsv.js';
 import getPublicSubmission, {
   caseIdsForSubmissions,
   PUBLIC_SUBMISSION_FIELDS,
@@ -376,6 +377,28 @@ app.use('/submissions', (req, res) => {
   })
     .then(({ submissions, total }) => {
       res.json({ submissions, total });
+    })
+    .catch(handlePromiseRejection(res));
+});
+
+// The Previous Submissions list's "Download all" link. The list itself is
+// paged, so this is the one request that still reads the whole history; it
+// happens only when the reader asks for the file. The file is the same
+// tab-separated table the loaded-pages link produces in the browser.
+app.get('/submissions.csv', (req, res) => {
+  getSubmissionsWithTasks({
+    authenticate: authenticateRequest(req, res),
+    limit: Number.MAX_SAFE_INTEGER,
+  })
+    .then(({ submissions }) => {
+      res.set('Content-Type', 'text/csv; charset=utf-8');
+      res.set(
+        'Content-Disposition',
+        'attachment; filename="previous-submissions-all.csv"',
+      );
+      // The file is the reader's own history; keep it out of any cache.
+      res.set('Cache-Control', 'no-store');
+      res.send(submissionsCsv(submissions));
     })
     .catch(handlePromiseRejection(res));
 });

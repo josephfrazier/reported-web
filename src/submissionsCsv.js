@@ -38,6 +38,8 @@ export default function submissionsCsv(submissions) {
     ),
   ].map(cells => cells.join('\t'));
 
-  // react-csv marks the file as UTF-8 with a BOM by default.
-  return `﻿${lines.join('\n')}`;
+  // react-csv marks the file as UTF-8 with a BOM by default. Built from its
+  // code point so the source holds no invisible character of its own.
+  const bom = String.fromCharCode(0xfeff);
+  return `${bom}${lines.join('\n')}`;
 }

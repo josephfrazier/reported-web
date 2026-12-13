@@ -5836,7 +5836,7 @@ class Home extends React.Component {
       // is left to walk through. An empty history reads as a plain 0.
       return previousSubmissionsTotal === 0
         ? 0
-        : `${submissions.length},${previousSubmissionsTotal}`;
+        : `${submissions.length}/${previousSubmissionsTotal}`;
     }
 
     if (submissions.length > 0) {

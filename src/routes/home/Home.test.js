@@ -4184,9 +4184,9 @@ describe('Home', () => {
       });
     });
 
-    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('2,11076');
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('2/11076');
 
-    // An empty history says 0, not "0,0".
+    // An empty history says 0, not "0/0".
     renderer.act(() => {
       homeRef.current.setState({
         submissions: [],
@@ -5276,7 +5276,7 @@ describe('Home', () => {
       await homeRef.current.loadPreviousSubmissions();
     });
     expect(homeRef.current.state.submissions).toEqual(firstPage);
-    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('1,2');
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('1/2');
 
     await renderer.act(async () => {
       await homeRef.current.loadMorePreviousSubmissions();
@@ -5291,7 +5291,7 @@ describe('Home', () => {
       ...secondPage,
     ]);
     expect(homeRef.current.state.previousSubmissionsTotal).toBe(2);
-    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('2,2');
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('2/2');
 
     tree.unmount();
     axiosPost.mockRestore();

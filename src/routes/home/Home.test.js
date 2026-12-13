@@ -4090,6 +4090,36 @@ describe('Home', () => {
     tree.unmount();
   });
 
+  test('shows the loaded count beside the account total', () => {
+    const initialState = {
+      email: 'test@example.com',
+      loginSuccessful: true,
+    };
+
+    const homeRef = React.createRef();
+    const tree = renderHome({ initialState, homeRef });
+    renderer.act(() => {
+      homeRef.current.setState({
+        submissions: [{ objectId: 'loaded-1' }, { objectId: 'loaded-2' }],
+        previousSubmissionsTotal: 11076,
+        hasLoadedPreviousSubmissions: true,
+      });
+    });
+
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('2,11076');
+
+    // An empty history says 0, not "0,0".
+    renderer.act(() => {
+      homeRef.current.setState({
+        submissions: [],
+        previousSubmissionsTotal: 0,
+      });
+    });
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe(0);
+
+    tree.unmount();
+  });
+
   test('drops a deleted submission from the cached submissions', async () => {
     localStorage.clear();
     writeCachedSubmissions([
@@ -5291,6 +5321,7 @@ describe('Home', () => {
       await homeRef.current.loadPreviousSubmissions();
     });
     expect(homeRef.current.state.submissions).toEqual(firstPage);
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('1,2');
 
     await renderer.act(async () => {
       await homeRef.current.loadMorePreviousSubmissions();
@@ -5305,6 +5336,7 @@ describe('Home', () => {
       ...secondPage,
     ]);
     expect(homeRef.current.state.previousSubmissionsTotal).toBe(2);
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('2,2');
 
     tree.unmount();
     axiosPost.mockRestore();

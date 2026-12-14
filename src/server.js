@@ -381,14 +381,22 @@ app.use('/submissions/all', (req, res) => {
 });
 
 // The Previous Submissions list asks for one page at a time. The page size is
-// fixed in getSubmissions.js and only the starting row comes from the client,
-// so a reader can walk their history without the response carrying all of it.
-// A missing or malformed skip means the first page.
+// fixed in getSubmissions.js and the client sends the sort keys of the last
+// row it holds as `after`, so rows inserted or deleted between pages cannot
+// shift the boundary. A missing or malformed cursor means the first page.
 app.use('/submissions', (req, res) => {
-  const skip = Number(req.body?.skip);
+  const cursor = req.body?.after;
+  const timeofreport = new Date(cursor?.timeofreport);
+  const createdAt = new Date(cursor?.createdAt);
+  const after =
+    cursor &&
+    !Number.isNaN(timeofreport.valueOf()) &&
+    !Number.isNaN(createdAt.valueOf())
+      ? { timeofreport, createdAt }
+      : undefined;
   getSubmissionsWithTasks({
     authenticate: authenticateRequest(req, res),
-    skip: Number.isInteger(skip) && skip > 0 ? skip : 0,
+    after,
   })
     .then(({ submissions, total }) => {
       res.json({ submissions, total });

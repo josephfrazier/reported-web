@@ -8,12 +8,12 @@ import getSubmissions from './getSubmissions.js';
 // Resolves to `{ submissions, total }` for one page.
 export default async function getSubmissionsWithTasks({
   authenticate,
-  skip,
+  after,
   limit,
 }) {
   const { results, total } = await getSubmissions({
     authenticate,
-    skip,
+    after,
     limit,
   });
 

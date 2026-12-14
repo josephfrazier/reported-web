@@ -5222,12 +5222,12 @@ describe('Home', () => {
     const call = axiosPost.mock.calls.find(([url]) => url === '/submissions');
 
     expect(call[0]).toBe('/submissions');
-    // Only the page's starting row goes in the body: the route authenticates
-    // with the session cookie. It used to be handed the whole form state, and
-    // axios sends every `File` in a body as a multipart file part: with a
-    // plate picked off a photo in that state, the server's multer refused the
-    // request outright and the previous submissions never loaded.
-    expect(call[1]).toEqual({ skip: 0 });
+    // The first page sends no body: the route authenticates with the session
+    // cookie. It used to be handed the whole form state, and axios sends
+    // every `File` in a body as a multipart file part: with a plate picked
+    // off a photo in that state, the server's multer refused the request
+    // outright and the previous submissions never loaded.
+    expect(call[1]).toBeUndefined();
 
     tree.unmount();
     axiosPost.mockRestore();
@@ -5240,6 +5240,7 @@ describe('Home', () => {
         objectId: 'first',
         reqnumber: '1',
         timeofreport: '2026-01-02T00:00:00.000Z',
+        createdAt: '2026-01-02T00:00:01.000Z',
       },
     ];
     const secondPage = [
@@ -5254,10 +5255,9 @@ describe('Home', () => {
       .mockImplementation((url, body) => {
         if (url === '/submissions') {
           return Promise.resolve({
-            data:
-              body.skip === 0
-                ? { submissions: firstPage, total: 2 }
-                : { submissions: secondPage, total: 2 },
+            data: body?.after
+              ? { submissions: secondPage, total: 2 }
+              : { submissions: firstPage, total: 2 },
           });
         }
         return Promise.resolve({ data: {} });
@@ -5285,7 +5285,17 @@ describe('Home', () => {
     const calls = axiosPost.mock.calls.filter(
       ([url]) => url === '/submissions',
     );
-    expect(calls.map(([, body]) => body)).toEqual([{ skip: 0 }, { skip: 1 }]);
+    // The first page has no cursor; the second is keyed on the last row the
+    // list holds, not on how many rows it holds.
+    expect(calls.map(([, body]) => body)).toEqual([
+      undefined,
+      {
+        after: {
+          timeofreport: '2026-01-02T00:00:00.000Z',
+          createdAt: '2026-01-02T00:00:01.000Z',
+        },
+      },
+    ]);
     expect(homeRef.current.state.submissions).toEqual([
       ...firstPage,
       ...secondPage,

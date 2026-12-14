@@ -128,7 +128,10 @@ describe('getSubmissionsWithTasks', () => {
     });
     const secondPage = await getSubmissionsWithTasks({
       authenticate,
-      skip: 1,
+      after: {
+        timeofreport: withTasks.get('timeofreport'),
+        createdAt: withTasks.createdAt,
+      },
       limit: 1,
     });
 
@@ -146,7 +149,13 @@ describe('getSubmissionsWithTasks', () => {
   });
 
   test('answers a page past the end without asking Parse to join nothing', async () => {
-    const page = await getSubmissionsWithTasks({ authenticate, skip: 2 });
+    const page = await getSubmissionsWithTasks({
+      authenticate,
+      after: {
+        timeofreport: withoutTasks.get('timeofreport'),
+        createdAt: withoutTasks.createdAt,
+      },
+    });
 
     expect(page).toEqual({ submissions: [], total: 2 });
   });

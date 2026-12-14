@@ -2885,12 +2885,12 @@ class Home extends React.Component {
       isPreviousSubmissionsLoading: true,
     });
 
-    // Only the page's starting row goes in the body: the route authenticates
-    // with the session cookie and answers with one page of this reader's
-    // submissions. Handing it the form's state meant sending everything in
-    // it, files included, for a request that uses none of it.
+    // The first page needs no cursor; the route authenticates with the
+    // session cookie and answers with one page of this reader's submissions.
+    // Handing it the form's state used to send everything in it, files
+    // included, for a request that uses none of it.
     axios
-      .post('/submissions', { skip: 0 })
+      .post('/submissions')
       .then(({ data }) => {
         const { submissions, total } = data;
         this.setState({
@@ -2926,12 +2926,25 @@ class Home extends React.Component {
       return;
     }
 
+    // The last row the list holds is the cursor: the server returns the rows
+    // that sort after it, so a report filed between pages cannot shift the
+    // boundary.
+    const last = submissions[submissions.length - 1];
+    if (!last) {
+      return;
+    }
+
     this.setState({
       isPreviousSubmissionsLoading: true,
     });
 
     axios
-      .post('/submissions', { skip: submissions.length })
+      .post('/submissions', {
+        after: {
+          timeofreport: last.timeofreport,
+          createdAt: last.createdAt,
+        },
+      })
       .then(({ data }) => {
         const { submissions: page, total } = data;
         this.setState(state => {

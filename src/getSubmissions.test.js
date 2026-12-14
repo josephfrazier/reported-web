@@ -118,15 +118,15 @@ describe('getSubmissions', () => {
     expect(total).toBe(4);
   });
 
-  test('returns one page at a time along with the total count', async () => {
-    const firstPage = await getSubmissions({
-      authenticate,
-      skip: 0,
-      limit: 2,
-    });
+  test('pages from the last row it has, not an offset', async () => {
+    const firstPage = await getSubmissions({ authenticate, limit: 2 });
+    const last = firstPage.results[1];
     const secondPage = await getSubmissions({
       authenticate,
-      skip: 2,
+      after: {
+        timeofreport: last.get('timeofreport'),
+        createdAt: last.createdAt,
+      },
       limit: 2,
     });
 
@@ -138,10 +138,38 @@ describe('getSubmissions', () => {
       'S2',
       'S1',
     ]);
-    // count() ignores the page's limit and skip, so every page still knows
+    // count() ignores the page's cursor and limit, so every page still knows
     // how much history there is.
     expect(firstPage.total).toBe(4);
     expect(secondPage.total).toBe(4);
+  });
+
+  test('a report filed between pages does not shift the next page', async () => {
+    const firstPage = await getSubmissions({ authenticate, limit: 2 });
+    const last = firstPage.results[1];
+
+    // Newest createdAt within the 3:00 PM photo time, so it sorts onto the
+    // first page, not into the second.
+    const inserted = new (Parse.Object.extend('submission'))();
+    inserted.set('Username', username);
+    inserted.set('timeofreport', new Date('2026-09-03T15:00:00.000Z'));
+    await inserted.save();
+
+    const secondPage = await getSubmissions({
+      authenticate,
+      after: {
+        timeofreport: last.get('timeofreport'),
+        createdAt: last.createdAt,
+      },
+      limit: 2,
+    });
+
+    expect(secondPage.results.map(result => labelsById[result.id])).toEqual([
+      'S2',
+      'S1',
+    ]);
+    // The new row is part of the total, but not of this page.
+    expect(secondPage.total).toBe(5);
   });
 
   test("matches the account's email as well as its username", async () => {

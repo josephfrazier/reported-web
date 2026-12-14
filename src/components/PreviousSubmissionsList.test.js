@@ -1,7 +1,6 @@
 import React from 'react';
 import renderer from 'react-test-renderer';
 import ReactDOMServer from 'react-dom/server';
-import { CSVLink } from 'react-csv';
 import App from './App.js';
 import PreviousSubmissionsList from './PreviousSubmissionsList.js';
 
@@ -28,20 +27,12 @@ describe('PreviousSubmissionsList', () => {
     </App>
   );
 
-  test('does not render the loaded CSV link on the server', () => {
-    // react-csv computes its href (a blob URL) only on the client, so it must
-    // not render during SSR or React warns about an href mismatch during
-    // hydration. The all-submissions link is a plain route and can render.
+  test('renders the all-submissions link on the server', () => {
     const html = ReactDOMServer.renderToString(
       wrap(<PreviousSubmissionsList {...props} />),
     );
-    expect(html).not.toContain('Download loaded as CSV');
     expect(html).toContain('Download all as CSV');
-  });
-
-  test('renders the CSV link after mounting on the client', () => {
-    const tree = renderer.create(wrap(<PreviousSubmissionsList {...props} />));
-    expect(tree.root.findAllByType(CSVLink)).toHaveLength(1);
+    expect(html).toContain('href="/submissions.csv"');
   });
 
   test('links the all-submissions download to the CSV route', () => {

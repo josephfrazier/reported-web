@@ -1,11 +1,9 @@
-// The tab-separated table behind both Previous Submissions downloads.
+// The tab-separated table behind the Previous Submissions CSV download.
 //
-// The loaded-pages link is rendered by react-csv in the browser; these rules
-// mirror it: the columns are the keys of every row in first-seen order, every
-// cell is enclosed in double quotes, objects (including null) become JSON, and
-// an undefined value is an empty cell. Keeping the same format here lets the
-// server build the "download all" file without sending the browser every
-// submission first.
+// The columns are the keys of every row in first-seen order, every cell is
+// enclosed in double quotes, objects (including null) become JSON, and an
+// undefined value is an empty cell. The format matches the file the list
+// used to build in the browser, so old and new downloads read the same way.
 const cell = value => {
   if (value === undefined) {
     return '""';
@@ -38,8 +36,9 @@ export default function submissionsCsv(submissions) {
     ),
   ].map(cells => cells.join('\t'));
 
-  // react-csv marks the file as UTF-8 with a BOM by default. Built from its
-  // code point so the source holds no invisible character of its own.
+  // Mark the file as UTF-8 with a BOM so spreadsheet programs decode
+  // non-ASCII text correctly. Built from its code point so the source holds
+  // no invisible character of its own.
   const bom = String.fromCharCode(0xfeff);
   return `${bom}${lines.join('\n')}`;
 }

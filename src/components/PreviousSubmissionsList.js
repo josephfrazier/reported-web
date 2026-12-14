@@ -1,29 +1,9 @@
 import React from 'react';
 import PropTypes from 'prop-types';
-import { CSVLink } from 'react-csv';
 import SubmissionDetails from './SubmissionDetails.js';
 
-const objectMap = (obj, fn) =>
-  Object.fromEntries(Object.entries(obj).map(([k, v], i) => [k, fn(v, k, i)]));
-
 class PreviousSubmissionsList extends React.Component {
-  constructor(props) {
-    super(props);
-
-    this.state = {
-      // react-csv's CSVLink computes its href (a blob URL) during render on
-      // the client, so rendering it during SSR/hydration produces an href=""
-      // on the server and a blob: URL on the client, causing a hydration
-      // mismatch warning. Render it only after the component mounts.
-      isMounted: false,
-    };
-  }
-
-  componentDidMount() {
-    this.setState({ isMounted: true });
-  }
-
-  shouldComponentUpdate(nextProps, nextState) {
+  shouldComponentUpdate(nextProps) {
     return (
       this.props.submissions !== nextProps.submissions ||
       this.props.onDeleteSubmission !== nextProps.onDeleteSubmission ||
@@ -32,8 +12,7 @@ class PreviousSubmissionsList extends React.Component {
       this.props.hasLoadedPreviousSubmissions !==
         nextProps.hasLoadedPreviousSubmissions ||
       this.props.hasMore !== nextProps.hasMore ||
-      this.props.onLoadMore !== nextProps.onLoadMore ||
-      this.state.isMounted !== nextState.isMounted
+      this.props.onLoadMore !== nextProps.onLoadMore
     );
   }
 
@@ -60,22 +39,6 @@ class PreviousSubmissionsList extends React.Component {
 
     return (
       <>
-        {/* react-csv marks the file as UTF-8 with a BOM by default; state it
-            so the downloaded file's BOM is visible in the code. */}
-        {this.state.isMounted && (
-          <CSVLink
-            separator="	"
-            filename="previous-submissions-loaded.csv"
-            uFEFF
-            data={submissions.map(submission =>
-              objectMap(submission, value =>
-                typeof value === 'object' ? JSON.stringify(value) : value,
-              ),
-            )}
-          >
-            Download loaded as CSV
-          </CSVLink>
-        )}{' '}
         <a href="/submissions.csv" download="previous-submissions-all.csv">
           Download all as CSV
         </a>

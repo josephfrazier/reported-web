@@ -56,9 +56,12 @@ class PreviousSubmissionsList extends React.Component {
 
     return (
       <>
+        {/* react-csv marks the file as UTF-8 with a BOM by default; state it
+            so the downloaded file's BOM is visible in the code. */}
         {this.state.isMounted && (
           <CSVLink
             separator="	"
+            uFEFF
             data={submissions.map(submission =>
               objectMap(submission, value =>
                 typeof value === 'object' ? JSON.stringify(value) : value,

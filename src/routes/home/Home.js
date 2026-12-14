@@ -1283,6 +1283,7 @@ class Home extends React.Component {
       isUserInfoSaving: false,
       isSubmitting: false,
       isPreviousSubmissionsLoading: false,
+      isLoadingAllPreviousSubmissions: false,
       hasLoadedPreviousSubmissions: false,
       // How many submissions the account has in all, once a page has been
       // fetched; null until then. See loadPreviousSubmissions.
@@ -2954,6 +2955,41 @@ class Home extends React.Component {
       });
   };
 
+  // Load the whole history at once, for the list's "Load all" button. The
+  // server answers with every submission, so the list is replaced rather than
+  // appended to: the response already contains the pages on screen.
+  loadAllPreviousSubmissions = () => {
+    if (this.state.isPreviousSubmissionsLoading) {
+      return;
+    }
+
+    this.setState({
+      isPreviousSubmissionsLoading: true,
+      isLoadingAllPreviousSubmissions: true,
+    });
+
+    axios
+      .post('/submissions/all')
+      .then(({ data }) => {
+        const { submissions, total } = data;
+        this.setState({
+          submissions,
+          previousSubmissionsTotal: total,
+          isPreviousSubmissionsLoading: false,
+          isLoadingAllPreviousSubmissions: false,
+          hasLoadedPreviousSubmissions: true,
+        });
+        writeCachedSubmissions(submissions);
+      })
+      .catch(error => {
+        this.setState({
+          isPreviousSubmissionsLoading: false,
+          isLoadingAllPreviousSubmissions: false,
+        });
+        Home.handleAxiosError(error);
+      });
+  };
+
   openAuthModal = (tab = 'login') => {
     this.setState({
       isAuthModalOpen: true,
@@ -3139,6 +3175,7 @@ class Home extends React.Component {
         isEditProfileOpen: false,
         isPreferencesOpen: false,
         hasLoadedPreviousSubmissions: false,
+        isLoadingAllPreviousSubmissions: false,
         previousSubmissionsTotal: null,
         loginSuccessful: false,
         ...extraState,
@@ -4825,6 +4862,10 @@ class Home extends React.Component {
                           this.state.hasLoadedPreviousSubmissions
                         }
                         onLoadMore={this.loadMorePreviousSubmissions}
+                        isLoadingAll={
+                          this.state.isLoadingAllPreviousSubmissions
+                        }
+                        onLoadAll={this.loadAllPreviousSubmissions}
                         hasMore={
                           this.state.previousSubmissionsTotal !== null &&
                           this.state.submissions.length <

@@ -365,6 +365,21 @@ installPotholesApi(app, {
   unlimitedEmails: potholesUnlimitedEmails,
 });
 
+// Every submission at once, for the Previous Submissions list's "Load all"
+// button. The list is paged by default; this route is the reader's explicit
+// opt-in to the whole history. It sits above `/submissions` because that
+// mount's prefix also matches this path.
+app.use('/submissions/all', (req, res) => {
+  getSubmissionsWithTasks({
+    authenticate: authenticateRequest(req, res),
+    limit: Number.MAX_SAFE_INTEGER,
+  })
+    .then(({ submissions, total }) => {
+      res.json({ submissions, total });
+    })
+    .catch(handlePromiseRejection(res));
+});
+
 // The Previous Submissions list asks for one page at a time. The page size is
 // fixed in getSubmissions.js and only the starting row comes from the client,
 // so a reader can walk their history without the response carrying all of it.

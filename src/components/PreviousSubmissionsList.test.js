@@ -19,6 +19,8 @@ describe('PreviousSubmissionsList', () => {
     onEditSubmission: () => {},
     hasMore: false,
     onLoadMore: () => {},
+    isLoadingAll: false,
+    onLoadAll: () => {},
   };
 
   const wrap = children => (
@@ -26,6 +28,11 @@ describe('PreviousSubmissionsList', () => {
       {children}
     </App>
   );
+
+  const buttonByText = (tree, text) =>
+    tree.root
+      .findAllByType('button')
+      .find(button => button.children.join('') === text);
 
   test('renders the all-submissions link on the server', () => {
     const html = ReactDOMServer.renderToString(
@@ -50,16 +57,33 @@ describe('PreviousSubmissionsList', () => {
       ),
     );
 
-    const button = tree.root.findByType('button');
-    expect(button.children).toEqual(['Load more']);
+    const loadMore = buttonByText(tree, 'Load more');
+    expect(loadMore).toBeDefined();
 
     renderer.act(() => {
-      button.props.onClick();
+      loadMore.props.onClick();
     });
     expect(onLoadMore).toHaveBeenCalledTimes(1);
   });
 
-  test('disables Load more while the next page is loading', () => {
+  test('offers Load all and calls onLoadAll', () => {
+    const onLoadAll = jest.fn();
+    const tree = renderer.create(
+      wrap(
+        <PreviousSubmissionsList {...props} hasMore onLoadAll={onLoadAll} />,
+      ),
+    );
+
+    const loadAll = buttonByText(tree, 'Load all');
+    expect(loadAll).toBeDefined();
+
+    renderer.act(() => {
+      loadAll.props.onClick();
+    });
+    expect(onLoadAll).toHaveBeenCalledTimes(1);
+  });
+
+  test('disables both buttons while the next page is loading', () => {
     const tree = renderer.create(
       wrap(
         <PreviousSubmissionsList
@@ -67,16 +91,37 @@ describe('PreviousSubmissionsList', () => {
           hasMore
           isLoading
           onLoadMore={() => {}}
+          onLoadAll={() => {}}
         />,
       ),
     );
 
-    const button = tree.root.findByType('button');
-    expect(button.props.disabled).toBe(true);
-    expect(button.children).toEqual(['Loading...']);
+    tree.root
+      .findAllByType('button')
+      .forEach(button => expect(button.props.disabled).toBe(true));
+    expect(buttonByText(tree, 'Loading...')).toBeDefined();
+    expect(buttonByText(tree, 'Load all')).toBeDefined();
   });
 
-  test('shows no Load more when there are no more pages', () => {
+  test('shows Load all progress while the whole history is loading', () => {
+    const tree = renderer.create(
+      wrap(
+        <PreviousSubmissionsList
+          {...props}
+          hasMore
+          isLoading
+          isLoadingAll
+          onLoadMore={() => {}}
+          onLoadAll={() => {}}
+        />,
+      ),
+    );
+
+    expect(buttonByText(tree, 'Load more')).toBeDefined();
+    expect(buttonByText(tree, 'Loading all...')).toBeDefined();
+  });
+
+  test('shows no load buttons when there are no more pages', () => {
     const tree = renderer.create(wrap(<PreviousSubmissionsList {...props} />));
 
     expect(tree.root.findAllByType('button')).toHaveLength(0);

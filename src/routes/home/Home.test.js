@@ -5298,6 +5298,66 @@ describe('Home', () => {
     consoleError.mockRestore();
   });
 
+  test('loads the whole history at once', async () => {
+    const allSubmissions = [
+      {
+        objectId: 'newest',
+        reqnumber: '3',
+        timeofreport: '2026-01-03T00:00:00.000Z',
+      },
+      {
+        objectId: 'middle',
+        reqnumber: '2',
+        timeofreport: '2026-01-02T00:00:00.000Z',
+      },
+      {
+        objectId: 'oldest',
+        reqnumber: '1',
+        timeofreport: '2026-01-01T00:00:00.000Z',
+      },
+    ];
+    const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
+      if (url === '/submissions/all') {
+        return Promise.resolve({
+          data: { submissions: allSubmissions, total: 3 },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    const homeRef = React.createRef();
+    let tree;
+    renderer.act(() => {
+      tree = renderHome({ initialState: { loginSuccessful: true }, homeRef });
+    });
+
+    // Start with a page loaded: the all-history response replaces it.
+    renderer.act(() => {
+      homeRef.current.setState({
+        submissions: [allSubmissions[0]],
+        previousSubmissionsTotal: 3,
+        hasLoadedPreviousSubmissions: true,
+      });
+    });
+
+    await renderer.act(async () => {
+      await homeRef.current.loadAllPreviousSubmissions();
+    });
+
+    expect(axiosPost).toHaveBeenCalledWith('/submissions/all');
+    expect(homeRef.current.state.submissions).toEqual(allSubmissions);
+    expect(homeRef.current.state.previousSubmissionsTotal).toBe(3);
+    expect(homeRef.current.state.isLoadingAllPreviousSubmissions).toBe(false);
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('3/3');
+
+    tree.unmount();
+    axiosPost.mockRestore();
+    consoleError.mockRestore();
+  });
+
   // A folder is how a camera roll arrives, and the form wants the pictures
   // and videos in it rather than everything the folder happens to hold.
   test('takes the pictures and videos inside a picked folder', async () => {

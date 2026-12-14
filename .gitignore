@@ -34,3 +34,6 @@ logs
 
 # Misc
 .DS_Store
+
+# Playwright browsers installed at the app root for the Heroku build
+/playwright-browsers/

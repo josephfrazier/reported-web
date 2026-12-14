@@ -11,6 +11,13 @@ const AUTOMATED_CLIENT =
 
 const isAutomated = userAgent => !userAgent || AUTOMATED_CLIENT.test(userAgent);
 
+// Sentry's uptime monitor checks the home page about once a minute. Those
+// checks come from the observability system itself, so logging them would add
+// synthetic traffic to the counts and spend log quota on a check the monitor
+// already reports. They are the one automated client left out of the request
+// log; every other bot is still logged with `bot: true`.
+const SENTRY_UPTIME_BOT = /^SentryUptimeBot\//i;
+
 // Only the host is kept: a referrer's path and query say more about the page
 // a visitor came from than is needed to tell where traffic is coming from.
 const refererHost = value => {
@@ -99,6 +106,9 @@ const requestLogging = (req, res, next) => {
     }
     logged = true;
     const userAgent = req.headers['user-agent'] || '';
+    if (SENTRY_UPTIME_BOT.test(userAgent)) {
+      return;
+    }
     const fields = {
       event: 'http_request',
       method: req.method,

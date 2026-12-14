@@ -180,6 +180,14 @@ input[type='search']::-webkit-search-cancel-button {
   border: 1px solid #b6d4fe;
 }
 
+/* The pothole announcement reuses the withhold notice's layout in its own
+   tint, so the two still read as separate cards when both are showing. */
+.potholes-notice-banner {
+  composes: withhold-notice-banner;
+  background: #eefbf2;
+  border-color: #b9e3c6;
+}
+
 .withhold-field-highlight {
   animation: withhold-flash 1s ease-in-out 3;
 }
@@ -232,6 +240,19 @@ input[type='search']::-webkit-search-cancel-button {
 .status-bar-btn-primary:hover {
   background: #0069d9;
   border-color: #0069d9;
+}
+
+/* The pothole announcement's call to action is a link, not a button, so it
+   borrows the primary-button look without the browser's link styling. */
+.potholes-notice-link {
+  composes: status-bar-btn-primary;
+  display: inline-block;
+  text-decoration: none;
+
+  /* The page sets font-weight: 100 on html; buttons get 400 from the browser,
+     so the link needs both values to look and measure like one. */
+  font-weight: 400;
+  line-height: normal;
 }
 
 /* Auth Modal */

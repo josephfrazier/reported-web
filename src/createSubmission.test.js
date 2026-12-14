@@ -182,6 +182,9 @@ describe('createSubmission', () => {
       className: '_User',
       objectId: user.id,
     });
+    // The full account object Parse encodes includes the session token. The
+    // response (and the log the /submit handler makes from it) must not.
+    expect(submission.user).not.toHaveProperty('sessionToken');
     // Unwrapped from Parse's encoded Date ({ __type: 'Date', iso }) and
     // re-assigned from the saved id (see #788), so the client can pass it
     // back on delete/cancel without relying on toJSON()'s encoding.

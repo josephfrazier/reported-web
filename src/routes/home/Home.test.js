@@ -28,7 +28,8 @@ import Modal from 'react-modal';
 import Dropzone from '@josephfrazier/react-dropzone';
 import { MAP } from 'react-google-maps/lib/constants';
 import App from '../../components/App.js';
-import Home, { NycAddressAutocomplete } from './Home.js';
+import NycAddressAutocomplete from '../../components/NycAddressAutocomplete.js';
+import Home from './Home.js';
 import boroughBoundariesFeatureCollection from '../../boroughBoundaries.js';
 import {
   readCachedSubmissions,
@@ -3749,6 +3750,135 @@ describe('Home', () => {
     });
     expect(homeRef.current.state.withhold_contact_info_from_nypd).toBe(false);
 
+    tree.unmount();
+  });
+
+  describe('the pothole announcement', () => {
+    // Already past the other one-time notice, so a "Dismiss" lookup cannot
+    // hit the wrong banner.
+    const loggedIn = {
+      email: 'test@example.com',
+      loginSuccessful: true,
+      hasSeenWithholdNotice: true,
+    };
+
+    const findBanner = tree =>
+      tree.root.findByProps({ className: 'potholes-notice-banner' });
+
+    test('links to the pothole flow until dismissed, then stays gone', async () => {
+      document.cookie = `${HOME_STATE_COOKIE}=; max-age=0; path=/`;
+      const homeRef = React.createRef();
+      let tree;
+      renderer.act(() => {
+        tree = renderHome({
+          initialState: loggedIn,
+          homeRef,
+          enablePotholes: true,
+        });
+      });
+
+      expect(findBanner(tree).findByProps({ href: '/potholes' })).toBeTruthy();
+
+      renderer.act(() => {
+        findBanner(tree).findByProps({ children: 'Dismiss' }).props.onClick();
+      });
+      expect(homeRef.current.state.hasSeenPotholesNotice).toBe(true);
+      expect(() => findBanner(tree)).toThrow();
+
+      // The flag is part of the persistent state, so the dismissal survives
+      // a reload through the state cookie. The save is debounced by 500 ms.
+      await new Promise(resolve => setTimeout(resolve, 600));
+      expect(decodeURIComponent(document.cookie)).toContain(
+        '"hasSeenPotholesNotice":true',
+      );
+
+      tree.unmount();
+      document.cookie = `${HOME_STATE_COOKIE}=; max-age=0; path=/`;
+    });
+
+    test('stays hidden when logged out, disabled, or already dismissed', () => {
+      // Logged out: the flow needs an account.
+      let tree = renderHome({ enablePotholes: true });
+      expect(() => findBanner(tree)).toThrow();
+      tree.unmount();
+
+      // Logged in with the feature off (the default): nothing to announce.
+      tree = renderHome({ initialState: loggedIn });
+      expect(() => findBanner(tree)).toThrow();
+      tree.unmount();
+
+      // Dismissed earlier and restored from the cookie via SSR state.
+      tree = renderHome({
+        enablePotholes: true,
+        initialState: { ...loggedIn, hasSeenPotholesNotice: true },
+      });
+      expect(() => findBanner(tree)).toThrow();
+      tree.unmount();
+    });
+  });
+
+  test('opens the pothole page from the Type dropdown without selecting it', () => {
+    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+    const initialType = typeofcomplaintValues[1];
+    const homeRef = React.createRef();
+    const tree = renderHome({
+      homeRef,
+      enablePotholes: true,
+      initialState: {
+        email: 'test@example.com',
+        loginSuccessful: true,
+        typeofcomplaint: initialType,
+        // The Type dropdown appears once the report has an attachment.
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+      },
+    });
+
+    const select = tree.root.findByProps({ name: 'typeofcomplaint' });
+    const option = tree.root.findByProps({ value: '__report_pothole__' });
+    expect(option.props.children).toBe('Pothole (opens a new tab)');
+
+    const target = {
+      name: 'typeofcomplaint',
+      type: 'select-one',
+      value: '__report_pothole__',
+    };
+    renderer.act(() => {
+      select.props.onChange({ target });
+    });
+
+    expect(open).toHaveBeenCalledWith(
+      '/potholes',
+      '_blank',
+      'noopener,noreferrer',
+    );
+    expect(homeRef.current.state.typeofcomplaint).toBe(initialType);
+    expect(target.value).toBe(initialType);
+
+    open.mockRestore();
+    global.URL.createObjectURL = originalCreateObjectURL;
+    tree.unmount();
+  });
+
+  test('only offers the pothole option when the pothole page is enabled', () => {
+    const originalCreateObjectURL = global.URL.createObjectURL;
+    global.URL.createObjectURL = jest.fn(() => 'blob:mock');
+    const tree = renderHome({
+      initialState: {
+        email: 'test@example.com',
+        loginSuccessful: true,
+        attachmentData: [
+          new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }),
+        ],
+      },
+    });
+    expect(() =>
+      tree.root.findByProps({ value: '__report_pothole__' }),
+    ).toThrow();
+    global.URL.createObjectURL = originalCreateObjectURL;
     tree.unmount();
   });
 

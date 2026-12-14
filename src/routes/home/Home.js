@@ -8,7 +8,6 @@
  */
 
 import React from 'react';
-import ReactDOM from 'react-dom';
 import PropTypes from 'prop-types';
 import withStyles from 'isomorphic-style-loader/withStyles';
 import * as blobUtil from 'blob-util';
@@ -23,7 +22,6 @@ import {
   GoogleMap,
   Marker,
 } from 'react-google-maps';
-import { MAP } from 'react-google-maps/lib/constants';
 import debounce from 'debounce-promise';
 import { detectFromBuffer } from 'mime-bytes/file-type-detector';
 import MP4Box from 'mp4box';
@@ -48,7 +46,10 @@ import marx from 'marx-css/css/marx.css';
 import usStateNames, { licenseStateName } from '../../usStateNames.js';
 import homeStyles from './Home.css';
 
+import CommitFooter from '../../components/CommitFooter.js';
+import NycAddressAutocomplete from '../../components/NycAddressAutocomplete.js';
 import PreviousSubmissionsList from '../../components/PreviousSubmissionsList.js';
+import GOOGLE_MAPS_API_KEY from '../../googleMapsApiKey.js';
 import {
   HOME_STATE_COOKIE,
   HOME_STATE_MAX_AGE,
@@ -72,8 +73,6 @@ import {
   removeCachedSubmission,
   writeCachedSubmissions,
 } from './submissionsCache.js';
-
-const GOOGLE_MAPS_API_KEY = 'AIzaSyDlwm2ykA0ohTXeVepQYvkcmdjz2M2CKEI';
 
 // The value is an object; the serialization (and the cookie's attributes)
 // live in src/homeStateCookie.js, which the server also uses to read and
@@ -144,6 +143,10 @@ const debouncedSavePersistentStateToCookie = debounce(self => {
 
 const defaultLatitude = 40.7128;
 const defaultLongitude = -74.006;
+
+// A sentinel option in the Type dropdown. Selecting it opens the pothole
+// form in a new tab instead of changing the report type.
+const POTHOLE_TYPE_OPTION = '__report_pothole__';
 
 // adapted from https://www.bignerdranch.com/blog/dont-over-react/
 // The object URL of each photo the page shows. One photo, one URL.
@@ -1263,6 +1266,7 @@ class Home extends React.Component {
       isLocationLocked: false,
       isPreviousSubmissionsOpen: false,
       hasSeenWithholdNotice: false,
+      hasSeenPotholesNotice: false,
       loginSuccessful: false,
     };
 
@@ -2695,6 +2699,21 @@ class Home extends React.Component {
     });
   };
 
+  // The Type dropdown's Pothole entry is a doorway to the separate pothole
+  // form, not a report type. Open it in a new tab and leave the select on the
+  // type it had, so the option is never submitted as one.
+  handleTypeChange = event => {
+    const { target } = event;
+    if (target.value !== POTHOLE_TYPE_OPTION) {
+      this.handleInputChange(event);
+      return;
+    }
+    // The select is controlled by state and this branch does not change the
+    // state, so put the DOM value back explicitly as well.
+    target.value = this.state.typeofcomplaint;
+    window.open('/potholes', '_blank', 'noopener,noreferrer');
+  };
+
   // The place unchecking the box would return the report to, with its
   // address: the newest located photo's, which is what `unlockLocation` gives
   // the form. The box shows it beside its text, so a camera whose first fix
@@ -2801,6 +2820,12 @@ class Home extends React.Component {
 
   dismissWithholdNotice = () => {
     this.setState({ hasSeenWithholdNotice: true }, () =>
+      debouncedSavePersistentStateToCookie(this),
+    );
+  };
+
+  dismissPotholesNotice = () => {
+    this.setState({ hasSeenPotholesNotice: true }, () =>
       debouncedSavePersistentStateToCookie(this),
     );
   };
@@ -3052,6 +3077,7 @@ class Home extends React.Component {
         withhold_contact_info_from_nypd: false,
         receive_nypd_sr_updates_by_email: false,
         hasSeenWithholdNotice: false,
+        hasSeenPotholesNotice: false,
         submissions: [],
         isEditProfileOpen: false,
         isPreferencesOpen: false,
@@ -3340,6 +3366,35 @@ class Home extends React.Component {
                     )}
                   </div>
                 </div>
+
+                {/* One-time announcement for the pothole flow, until
+                dismissed. Only meaningful when the feature is enabled and
+                the visitor can actually file a report. */}
+                {this.isLoggedIn() &&
+                  this.props.enablePotholes &&
+                  !this.state.hasSeenPotholesNotice && (
+                    <div
+                      role="status"
+                      className={homeStyles['potholes-notice-banner']}
+                    >
+                      <span>New: you can now report potholes as well</span>
+                      <span className={homeStyles['user-actions']}>
+                        <a
+                          href="/potholes"
+                          className={homeStyles['potholes-notice-link']}
+                        >
+                          Report a pothole
+                        </a>
+                        <button
+                          type="button"
+                          className={homeStyles['status-bar-btn']}
+                          onClick={this.dismissPotholesNotice}
+                        >
+                          Dismiss
+                        </button>
+                      </span>
+                    </div>
+                  )}
 
                 {/* One-time notice about the withhold checkbox, until dismissed
                 or the box is checked. Not sticky: the non-production banner
@@ -4396,7 +4451,7 @@ class Home extends React.Component {
                             <select
                               value={this.state.typeofcomplaint}
                               name="typeofcomplaint"
-                              onChange={this.handleInputChange}
+                              onChange={this.handleTypeChange}
                             >
                               {this.props.typeofcomplaintValues.map(
                                 typeofcomplaint => (
@@ -4407,6 +4462,11 @@ class Home extends React.Component {
                                     {typeofcomplaint}
                                   </option>
                                 ),
+                              )}
+                              {this.props.enablePotholes && (
+                                <option value={POTHOLE_TYPE_OPTION}>
+                                  Pothole (opens a new tab)
+                                </option>
                               )}
                             </select>
                           </label>
@@ -4498,6 +4558,20 @@ class Home extends React.Component {
                               }}
                               onDragEnd={() => {
                                 this.isDragging = false;
+                                // `onCenterChanged` skips the NYC-boundary
+                                // check while dragging, and geosearch is
+                                // debounced. Settle the place once the drag is
+                                // over: one boundary check and one address.
+                                const latitude = this.mapRef.getCenter().lat();
+                                const longitude = this.mapRef.getCenter().lng();
+                                this.setCoords(
+                                  {
+                                    latitude,
+                                    longitude,
+                                    addressProvenance: '(manually set)',
+                                  },
+                                  { fromMap: true },
+                                );
                               }}
                               onAutocompleteMounted={
                                 this.handleAutocompleteMounted
@@ -4698,29 +4772,7 @@ class Home extends React.Component {
                   </a>
                 </div>
 
-                {this.props.commitHash && (
-                  <div
-                    style={{
-                      clear: 'both',
-                      textAlign: 'center',
-                      fontSize: '0.75rem',
-                      color: '#999',
-                      paddingTop: '1rem',
-                    }}
-                  >
-                    <a
-                      href={`https://github.com/josephfrazier/reported-web/commit/${this.props.commitHash}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      // marx.css colours anchors blue and strips their underline,
-                      // so keep the footer's grey and put the underline back to
-                      // mark the hash as a link.
-                      style={{ color: 'inherit', textDecoration: 'underline' }}
-                    >
-                      {this.props.commitHash}
-                    </a>
-                  </div>
-                )}
+                <CommitFooter commitHash={this.props.commitHash} />
               </main>
             </div>
           </div>
@@ -4738,6 +4790,7 @@ Home.propTypes = {
   showParseServerBanner: PropTypes.bool,
   reviewAppUrl: PropTypes.string,
   reviewAppLabel: PropTypes.string,
+  enablePotholes: PropTypes.bool,
   initialState: PropTypes.object,
 };
 
@@ -4747,131 +4800,88 @@ Home.defaultProps = {
   showParseServerBanner: false,
   reviewAppUrl: undefined,
   reviewAppLabel: undefined,
+  enablePotholes: false,
   initialState: null,
 };
 
-// Google's SearchBox widget cannot keep its predictions inside a region: the
-// `bounds` option only biases them, so a search for a name that also occurs
-// outside NYC (e.g. "Foodtown van") still offers the out-of-town matches. The
-// Autocomplete widget accepts the same bounds and, with `strictBounds`, uses
-// them as a filter rather than a hint, so the list holds NYC locations only.
-const NYC_BOUNDS = {
-  east: -73.700272,
-  north: 40.915256,
-  south: 40.496044,
-  west: -74.255735,
-};
-
-export class NycAddressAutocomplete extends React.Component {
+export class MyMapComponentBase extends React.Component {
   constructor(props) {
     super(props);
-    // A map control is a plain DOM node, so render the input into a container
-    // of our own, then hand it to the map once the map has mounted and its
-    // control containers exist.
-    this.containerElement = document.createElement('div');
+    const { position } = props;
+    this.state = {
+      dragging: false,
+      center: { lat: position.lat, lng: position.lng },
+    };
   }
 
-  componentDidMount() {
-    const { onAutocompleteMounted, onPlacesChanged } = this.props;
-    this.input = this.containerElement.querySelector('input');
-    const autocomplete = new window.google.maps.places.Autocomplete(
-      this.input,
-      {
-        bounds: NYC_BOUNDS,
-        componentRestrictions: { country: 'us' },
-        strictBounds: true,
-      },
-    );
-    autocomplete.addListener('place_changed', onPlacesChanged);
-    onAutocompleteMounted(autocomplete);
-    this.controls =
-      this.context[MAP].controls[window.google.maps.ControlPosition.TOP_LEFT];
-    this.controls.push(this.input);
-  }
-
-  componentWillUnmount() {
-    // React removes the input from `containerElement` as it unmounts, so put
-    // the input back in there before that happens.
-    const index = this.controls.getArray().indexOf(this.input);
-    if (index !== -1) {
-      this.containerElement.appendChild(this.controls.removeAt(index));
+  // `react-google-maps` calls `map.setCenter()` whenever the `center` prop is
+  // a different object, and calling it during a drag cancels the drag: the map
+  // moves a little, snaps back, and the user has to start again. Home updates
+  // `position` on every `center_changed`, so hold `center` still while the user
+  // drags; the marker still follows `position`. After the drag, take the
+  // position again so a new place can move the map.
+  static getDerivedStateFromProps({ position }, state) {
+    if (state.dragging) {
+      return null;
     }
+
+    const { center } = state;
+    if (center && center.lat === position.lat && center.lng === position.lng) {
+      return null;
+    }
+
+    return { center: { lat: position.lat, lng: position.lng } };
   }
+
+  handleDragStart = () => {
+    // Run the caller's handler first: it marks the drag in Home, which the
+    // final center change needs.
+    this.props.onDragStart();
+    this.setState({ dragging: true });
+  };
+
+  handleDragEnd = () => {
+    // The caller stores the final center before the held center is released.
+    this.props.onDragEnd();
+    this.setState({ dragging: false });
+  };
 
   render() {
-    const { onSearchInputMounted } = this.props;
+    const {
+      position,
+      onRef,
+      onCenterChanged,
+      onAutocompleteMounted,
+      onSearchInputMounted,
+      onPlacesChanged,
+    } = this.props;
 
-    return ReactDOM.createPortal(
-      <input
-        ref={onSearchInputMounted}
-        type="text"
-        placeholder="Search..."
-        style={{
-          boxSizing: `border-box`,
-          border: `1px solid transparent`,
-          width: `calc(100% - 50px)`,
-          height: `32px`,
-          marginTop: `6px`,
-          padding: `0 12px`,
-          borderRadius: `3px`,
-          boxShadow: `0 2px 6px rgba(0, 0, 0, 0.3)`,
-          fontSize: `16px`,
-          outline: `none`,
-          textOverflow: `ellipses`,
+    return (
+      <GoogleMap
+        defaultZoom={16}
+        center={this.state.center}
+        ref={onRef}
+        onCenterChanged={onCenterChanged}
+        onDragStart={this.handleDragStart}
+        onDragEnd={this.handleDragEnd}
+        options={{
+          mapTypeControl: false,
+          zoomControl: true,
+          gestureHandling: 'greedy',
         }}
-      />,
-      this.containerElement,
+      >
+        <Marker position={position} />
+        <NycAddressAutocomplete
+          onAutocompleteMounted={onAutocompleteMounted}
+          onSearchInputMounted={onSearchInputMounted}
+          onPlacesChanged={onPlacesChanged}
+        />
+      </GoogleMap>
     );
   }
 }
 
-NycAddressAutocomplete.propTypes = {
-  onAutocompleteMounted: PropTypes.func.isRequired,
-  onSearchInputMounted: PropTypes.func.isRequired,
-  onPlacesChanged: PropTypes.func.isRequired,
-};
-
-NycAddressAutocomplete.contextTypes = {
-  [MAP]: PropTypes.object,
-};
-
-const MyMapComponentPure = props => {
-  const {
-    position,
-    onRef,
-    onCenterChanged,
-    onDragStart,
-    onDragEnd,
-    onAutocompleteMounted,
-    onSearchInputMounted,
-    onPlacesChanged,
-  } = props;
-
-  return (
-    <GoogleMap
-      defaultZoom={16}
-      center={position}
-      ref={onRef}
-      onCenterChanged={onCenterChanged}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      options={{
-        mapTypeControl: false,
-        zoomControl: true,
-        gestureHandling: 'greedy',
-      }}
-    >
-      <Marker position={position} />
-      <NycAddressAutocomplete
-        onAutocompleteMounted={onAutocompleteMounted}
-        onSearchInputMounted={onSearchInputMounted}
-        onPlacesChanged={onPlacesChanged}
-      />
-    </GoogleMap>
-  );
-};
-
-MyMapComponentPure.propTypes = {
+MyMapComponentBase.propTypes = {
   position: PropTypes.shape({
     lat: PropTypes.number.isRequired,
     lng: PropTypes.number.isRequired,
@@ -4908,6 +4918,6 @@ const MyMapComponent = compose(
   }),
   withScriptjs,
   withGoogleMap,
-)(MyMapComponentPure);
+)(MyMapComponentBase);
 
 export default withStyles(marx, homeStyles, toastifyStyles)(Home);

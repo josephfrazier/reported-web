@@ -5,7 +5,7 @@ import accountIdentifiers from './accountIdentifiers.js';
 // How many submissions a page of the Previous Submissions list holds. The
 // server fixes the page size so a client cannot ask for the whole history at
 // once (see the /submissions route).
-export const SUBMISSIONS_PAGE_SIZE = 100;
+const SUBMISSIONS_PAGE_SIZE = 100;
 
 // The query for the submissions this reporter may see, newest first. The
 // caller adds the page's limit and skip.

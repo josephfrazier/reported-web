@@ -2948,8 +2948,10 @@ class Home extends React.Component {
       .then(({ data }) => {
         const { submissions: page, total } = data;
         this.setState(state => {
-          // A report filed in another tab shifts the server's page boundary;
-          // keeping each objectId once stops a row from showing twice.
+          // The cursor keeps pages disjoint, but a report filed while the
+          // list is paged is prepended as soon as it is saved. If its photo is
+          // older than the last row loaded, the next page returns it again, so
+          // keep each objectId once.
           const known = new Set(state.submissions.map(sub => sub.objectId));
           return {
             submissions: state.submissions.concat(

@@ -32,6 +32,8 @@ import s from './Potholes.css';
 
 const POLL_INTERVAL_MS = 4000;
 const STORAGE_KEY = 'reportedWebPotholesJobs';
+const ANDROID_EXIF_ISSUE_URL =
+  'https://github.com/josephfrazier/reported-web/issues/751';
 
 // The page also marks a job interrupted when the server no longer knows it.
 const TERMINAL_STATUSES = new Set([...TERMINAL_STATUS_LIST, 'interrupted']);
@@ -347,6 +349,7 @@ class Potholes extends React.Component {
       Phone: initial.Phone || '',
 
       photos: [],
+      photoExifWarning: null,
       dateDetected: '',
       dateProvenance: '',
       houseNumber: '',
@@ -857,6 +860,8 @@ class Potholes extends React.Component {
       () => this.syncPhotoInput(),
     );
 
+    let hasDate = false;
+    let hasGps = false;
     for (const photo of accepted) {
       // eslint-disable-next-line no-await-in-loop
       const { date, gps } = await this.readPhoto(photo.file);
@@ -864,6 +869,7 @@ class Potholes extends React.Component {
         return;
       }
       if (date) {
+        hasDate = true;
         this.setState(state => {
           if (state.dateDetected && date >= state.dateDetected) {
             return null;
@@ -871,11 +877,29 @@ class Potholes extends React.Component {
           return { dateDetected: date, dateProvenance: 'photo' };
         });
       }
-      if (gps && !this.state.mapTouched) {
-        // eslint-disable-next-line no-await-in-loop
-        await this.setMapLocation({ ...gps, provenance: 'photo' });
+      if (gps) {
+        hasGps = true;
+        if (!this.state.mapTouched) {
+          // eslint-disable-next-line no-await-in-loop
+          await this.setMapLocation({ ...gps, provenance: 'photo' });
+        }
       }
     }
+
+    this.setState(state => {
+      const missingDate = !hasDate && !state.dateDetected;
+      // A GPS read fills the location only until the user picks one; once
+      // the map has a manual or photo location there is no value to warn
+      // about losing.
+      const missingLocation =
+        !hasGps &&
+        state.locationProvenance !== 'manual' &&
+        state.locationProvenance !== 'photo';
+      if (!missingDate && !missingLocation) {
+        return { photoExifWarning: null };
+      }
+      return { photoExifWarning: { missingDate, missingLocation } };
+    });
   };
 
   removePhoto = index => {
@@ -885,7 +909,11 @@ class Potholes extends React.Component {
         if (photo) {
           URL.revokeObjectURL(photo.previewUrl);
         }
-        return { photos: state.photos.filter((_, i) => i !== index) };
+        const photos = state.photos.filter((_, i) => i !== index);
+        return {
+          photos,
+          ...(photos.length === 0 ? { photoExifWarning: null } : {}),
+        };
       },
       () => this.syncPhotoInput(),
     );
@@ -986,6 +1014,7 @@ class Potholes extends React.Component {
       this.setState(
         {
           photos: [],
+          photoExifWarning: null,
           dateDetected: '',
           dateProvenance: '',
           houseNumber: '',
@@ -1252,6 +1281,7 @@ class Potholes extends React.Component {
   renderForm = () => {
     const {
       photos,
+      photoExifWarning,
       dateDetected,
       dateProvenance,
       specificLocation,
@@ -1268,6 +1298,21 @@ class Potholes extends React.Component {
       submitError,
       submitNotice,
     } = this.state;
+
+    const missingDate = Boolean(photoExifWarning?.missingDate && !dateDetected);
+    const missingLocation = Boolean(
+      photoExifWarning?.missingLocation &&
+      locationProvenance !== 'manual' &&
+      locationProvenance !== 'photo',
+    );
+    let missingPhotoValues = null;
+    if (missingDate && missingLocation) {
+      missingPhotoValues = 'date or location';
+    } else if (missingDate) {
+      missingPhotoValues = 'date';
+    } else if (missingLocation) {
+      missingPhotoValues = 'location';
+    }
 
     return (
       <form onSubmit={this.handleSubmit}>
@@ -1316,6 +1361,20 @@ class Potholes extends React.Component {
                 </li>
               ))}
             </ul>
+          )}
+          {missingPhotoValues && (
+            <p className={s.warning} role="status">
+              Could not read the {missingPhotoValues} from the photo&apos;s EXIF
+              data. It may have been stripped by Android (see{' '}
+              <a
+                href={ANDROID_EXIF_ISSUE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                issue 751
+              </a>{' '}
+              for details). Enter the missing values manually.
+            </p>
           )}
         </fieldset>
 

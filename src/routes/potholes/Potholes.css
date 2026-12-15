@@ -306,6 +306,18 @@
   white-space: pre-wrap;
 }
 
+.warning {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-left: 4px solid #b26a00;
+  background: #fff8ec;
+  color: #5c3b00;
+}
+
+.warning a {
+  color: #1f6feb;
+}
+
 .notice {
   color: #555;
   margin: 12px 0 0;

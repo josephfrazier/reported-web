@@ -20,6 +20,10 @@
   // nobody reads.
   "project": ["src/**/*.js", "tools/**/*.js"],
 
+  // Nested git worktrees under `.claude/` are other sessions' copies of the
+  // project, not part of this checkout's build.
+  "ignore": [".claude/worktrees/**"],
+
   // Both configs are named only from inside other files -- webpack is started
   // from `tools/start.js`, and the postcss config from the `postcss-loader`
   // options in the webpack config -- so knip does not find them by itself.

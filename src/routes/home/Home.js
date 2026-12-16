@@ -2860,18 +2860,29 @@ class Home extends React.Component {
       return;
     }
 
-    // Show the cached recent submissions (if any) immediately, then replace
-    // them with the fresh list once the fetch completes.
-    const cachedSubmissions = readCachedSubmissions();
-    if (cachedSubmissions) {
-      this.setState({
-        submissions: cachedSubmissions,
-        hasLoadedPreviousSubmissions: true,
-      });
-    }
+    const cacheRequestId = (this.previousSubmissionsCacheRequestId || 0) + 1;
+    this.previousSubmissionsCacheRequestId = cacheRequestId;
 
     this.setState({
       isPreviousSubmissionsLoading: true,
+    });
+
+    // Show the cached submissions (if any) as soon as IndexedDB answers, then
+    // replace them with the fresh list once the fetch completes. A later load
+    // or logout bumps the request id, so a stale cache read can't overwrite
+    // the newer state or a freshly displayed fetch result.
+    readCachedSubmissions().then(cachedSubmissions => {
+      if (
+        cachedSubmissions &&
+        cacheRequestId === this.previousSubmissionsCacheRequestId &&
+        !this.state.hasLoadedPreviousSubmissions &&
+        this.isLoggedIn()
+      ) {
+        this.setState({
+          submissions: cachedSubmissions,
+          hasLoadedPreviousSubmissions: true,
+        });
+      }
     });
 
     // No body: the route reads none. It authenticates with the session cookie
@@ -3074,6 +3085,10 @@ class Home extends React.Component {
   };
 
   clearAuthState = (extraState = {}) => {
+    // Invalidate any cached-submissions read that is still in flight, so it
+    // cannot repopulate the list after the account it belonged to logged out.
+    this.previousSubmissionsCacheRequestId =
+      (this.previousSubmissionsCacheRequestId || 0) + 1;
     this.setState(
       {
         email: '',

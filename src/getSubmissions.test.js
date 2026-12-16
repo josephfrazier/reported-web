@@ -104,10 +104,7 @@ describe('getSubmissions', () => {
   afterAll(() => stopParseServer());
 
   test('sorts by photo time, breaking ties by when they were submitted', async () => {
-    const results = await getSubmissions({
-      req: { body: { email: username } },
-      authenticate,
-    });
+    const { results, total } = await getSubmissions({ authenticate });
 
     // F1 and F2 both have a photo timestamp of 3:00 PM; F2 was created after
     // F1, so F2 must come first. The same holds for S2/S1 at 2:58 PM.
@@ -118,11 +115,37 @@ describe('getSubmissions', () => {
       'S2',
       'S1',
     ]);
+    expect(total).toBe(4);
+  });
+
+  test('returns one page at a time along with the total count', async () => {
+    const firstPage = await getSubmissions({
+      authenticate,
+      skip: 0,
+      limit: 2,
+    });
+    const secondPage = await getSubmissions({
+      authenticate,
+      skip: 2,
+      limit: 2,
+    });
+
+    expect(firstPage.results.map(result => labelsById[result.id])).toEqual([
+      'F2',
+      'F1',
+    ]);
+    expect(secondPage.results.map(result => labelsById[result.id])).toEqual([
+      'S2',
+      'S1',
+    ]);
+    // count() ignores the page's limit and skip, so every page still knows
+    // how much history there is.
+    expect(firstPage.total).toBe(4);
+    expect(secondPage.total).toBe(4);
   });
 
   test("matches the account's email as well as its username", async () => {
-    const results = await getSubmissions({
-      req: { body: {} },
+    const { results, total } = await getSubmissions({
       authenticate: () => Promise.resolve({ user: emailAccount }),
     });
 
@@ -130,16 +153,17 @@ describe('getSubmissions', () => {
     // above use a different address, and emailAccount's username (which no
     // submission carries) must not matter.
     expect(results.map(result => result.id)).toEqual([emailOnlySubmission.id]);
+    expect(total).toBe(1);
   });
 
   test('matches a submission by its user pointer when it has no address fields', async () => {
-    const results = await getSubmissions({
-      req: { body: {} },
+    const { results, total } = await getSubmissions({
       authenticate: () => Promise.resolve({ user: pointerAccount }),
     });
 
     expect(results.map(result => result.id)).toEqual([
       pointerOnlySubmission.id,
     ]);
+    expect(total).toBe(1);
   });
 });

@@ -78,15 +78,15 @@ describe('getSubmissionsWithTasks', () => {
   afterAll(() => stopParseServer());
 
   test('returns the submissions newest-first, each with its tasks joined', async () => {
-    const results = await getSubmissionsWithTasks({
-      req: { body: { email: username } },
+    const { submissions, total } = await getSubmissionsWithTasks({
       authenticate,
     });
 
     expect(authenticate).toHaveBeenCalled();
-    expect(results).toHaveLength(2);
+    expect(total).toBe(2);
+    expect(submissions).toHaveLength(2);
 
-    expect(results[0]).toMatchObject({
+    expect(submissions[0]).toMatchObject({
       objectId: withTasks.id,
       Username: username,
       tasks: [
@@ -102,22 +102,52 @@ describe('getSubmissionsWithTasks', () => {
         },
       ],
     });
-    expect(results[0].timeofreport).toEqual(
+    expect(submissions[0].timeofreport).toEqual(
       new Date('2026-09-03T15:00:00.000Z'),
     );
     // The task's `submission` pointer comes back as the raw Parse object the
     // route relies on res.json to serialize.
-    results[0].tasks.forEach(task => {
+    submissions[0].tasks.forEach(task => {
       expect(task.submission.id).toBe(withTasks.id);
     });
 
-    expect(results[1]).toMatchObject({
+    expect(submissions[1]).toMatchObject({
       objectId: withoutTasks.id,
       Username: username,
       tasks: [],
     });
-    expect(results[1].timeofreport).toEqual(
+    expect(submissions[1].timeofreport).toEqual(
       new Date('2026-09-03T14:00:00.000Z'),
     );
+  });
+
+  test('pages the submissions and joins the tasks on that page only', async () => {
+    const firstPage = await getSubmissionsWithTasks({
+      authenticate,
+      limit: 1,
+    });
+    const secondPage = await getSubmissionsWithTasks({
+      authenticate,
+      skip: 1,
+      limit: 1,
+    });
+
+    expect(firstPage.total).toBe(2);
+    expect(
+      firstPage.submissions.map(submission => submission.objectId),
+    ).toEqual([withTasks.id]);
+    expect(firstPage.submissions[0].tasks).toHaveLength(2);
+
+    expect(secondPage.total).toBe(2);
+    expect(
+      secondPage.submissions.map(submission => submission.objectId),
+    ).toEqual([withoutTasks.id]);
+    expect(secondPage.submissions[0].tasks).toEqual([]);
+  });
+
+  test('answers a page past the end without asking Parse to join nothing', async () => {
+    const page = await getSubmissionsWithTasks({ authenticate, skip: 2 });
+
+    expect(page).toEqual({ submissions: [], total: 2 });
   });
 });

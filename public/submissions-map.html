@@ -271,6 +271,58 @@
     cursor: pointer;
   }
 
+  .date-filter {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    font-size: 0.6rem;
+    color: var(--muted);
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+  }
+
+  .date-filter label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .date-filter input[type="date"] {
+    height: 24px;
+    padding: 2px 5px;
+    background: var(--surface);
+    border: 1px solid var(--border2);
+    border-radius: 3px;
+    color: var(--text);
+    font-family: 'DM Mono', monospace;
+    font-size: 0.58rem;
+  }
+
+  .date-filter input[type="date"]:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  #draw-date-filter { justify-content: center; }
+
+  #map-date-filter {
+    display: none;
+    gap: 6px 10px;
+    padding: 7px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+
+  .date-filter-title {
+    color: var(--text);
+    font-size: 0.58rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
   #map { flex: 1; }
 
   /* ── POPUP ── */
@@ -508,7 +560,11 @@
   </div>
 
   <div id="panel-draw">
-    <p>Draw a polygon on the map to fetch public submissions in that area. Click the polygon tool <strong style="color:var(--text)">⬠</strong> in the top-left of the map, then click to add vertices. Double-click to finish.</p>
+    <p>Draw a polygon on the map to fetch public submissions in that area. Click the polygon tool <strong style="color:var(--text)">⬠</strong> in the top-left of the map, then click to add vertices. Double-click to finish. Optionally pick a date range to filter by report date.</p>
+    <div class="date-filter" id="draw-date-filter">
+      <label for="draw-from-date">From <input type="date" id="draw-from-date"></label>
+      <label for="draw-to-date">To <input type="date" id="draw-to-date"></label>
+    </div>
     <div id="draw-map"></div>
     <div id="draw-status">Select the polygon tool and draw a shape on the map.</div>
   </div>
@@ -544,6 +600,11 @@
     </label>
     <button id="reset-btn">← New Data</button>
   </header>
+  <div class="date-filter" id="map-date-filter">
+    <span class="date-filter-title">Report date</span>
+    <label for="map-from-date">From <input type="date" id="map-from-date"></label>
+    <label for="map-to-date">To <input type="date" id="map-to-date"></label>
+  </div>
   <div id="map"></div>
 </div>
 
@@ -657,7 +718,10 @@ let map = null;
 let markerLayer = null;
 let allSubmissions = [];
 let currentPolygonStr = null;
-let loadedPolygonStr = null;
+let loadedPolygonKey = null;
+let dateFrom = '';
+let dateTo = '';
+let polygonRequestId = 0;
 // The submission a link names, as { param, value }. `submission` holds an
 // objectId and `case_id` holds a task's case id (an SR number).
 let currentTarget = null;
@@ -679,11 +743,87 @@ const mySubmissionsLoadBtn  = document.getElementById('load-my-submissions-btn')
 const modeLabelEl           = document.getElementById('mode-label');
 const legendToggleEl        = document.getElementById('legend-toggle');
 const mapHeaderEl           = document.querySelector('header');
+const mapDateFilterEl       = document.getElementById('map-date-filter');
+const dateInputPairs = [
+  {
+    from: document.getElementById('draw-from-date'),
+    to: document.getElementById('draw-to-date'),
+  },
+  {
+    from: document.getElementById('map-from-date'),
+    to: document.getElementById('map-to-date'),
+  },
+];
 
 legendToggleEl.addEventListener('click', () => {
   const expanded = legendToggleEl.getAttribute('aria-expanded') !== 'true';
   legendToggleEl.setAttribute('aria-expanded', String(expanded));
   mapHeaderEl.classList.toggle('legend-open', expanded);
+});
+
+function validDateInputValue(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return '';
+  }
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+    ? value
+    : '';
+}
+
+// Convert a date input value to the UTC instant for the start or end of that
+// local calendar day, so the server filters in the visitor's timezone.
+function localDayIso(dateValue, endOfDay) {
+  const [year, month, day] = dateValue.split('-').map(Number);
+  const date = endOfDay
+    ? new Date(year, month - 1, day, 23, 59, 59, 999)
+    : new Date(year, month - 1, day, 0, 0, 0, 0);
+  return date.toISOString();
+}
+
+function syncDateInputs() {
+  dateInputPairs.forEach(pair => {
+    pair.from.value = dateFrom;
+    pair.to.value = dateTo;
+    pair.from.max = dateTo;
+    pair.to.min = dateFrom;
+  });
+}
+
+function verticesFromPolygonString(polygonStr) {
+  return polygonStr.split(';').map(pair => {
+    const [lat, lng] = pair.split(',').map(Number);
+    return { lat, lng };
+  });
+}
+
+function polygonKeyFor(polygonStr, from, to) {
+  return polygonStr ? `${polygonStr}|${from}|${to}` : null;
+}
+
+function updateDateRange(newFrom, newTo) {
+  const nextFrom = validDateInputValue(newFrom);
+  const nextTo = validDateInputValue(newTo);
+  if (nextFrom === dateFrom && nextTo === dateTo) return;
+  dateFrom = nextFrom;
+  dateTo = nextTo;
+  syncDateInputs();
+  if (currentMode === 'polygon' && currentPolygonStr) {
+    updateUrlFromState(true);
+    fetchAndLoadPolygon(verticesFromPolygonString(currentPolygonStr));
+  }
+}
+
+dateInputPairs.forEach(pair => {
+  pair.from.addEventListener('change', () =>
+    updateDateRange(pair.from.value, pair.to.value),
+  );
+  pair.to.addEventListener('change', () =>
+    updateDateRange(pair.from.value, pair.to.value),
+  );
 });
 
 let hideTimer = null;
@@ -877,7 +1017,11 @@ function clearTarget() {
 
 function updateUrlFromState(shouldPushToHistory = true) {
   const params = new URLSearchParams();
-  if (currentPolygonStr) params.set('polygon', currentPolygonStr);
+  if (currentPolygonStr) {
+    params.set('polygon', currentPolygonStr);
+    if (dateFrom) params.set('from', dateFrom);
+    if (dateTo) params.set('to', dateTo);
+  }
   if (currentTarget) params.set(currentTarget.param, currentTarget.value);
   if (currentMode === 'my') params.set('mySubmissions', '1');
   if (photosOnly) params.set('photosOnly', '1');
@@ -891,6 +1035,7 @@ function renderMap(submissions, target) {
   const mapScreen = document.getElementById('map-screen');
   mapScreen.style.display = 'flex';
   isMapScreenVisible = true;
+  mapDateFilterEl.style.display = currentMode === 'polygon' ? 'flex' : 'none';
   document.getElementById('count-badge').textContent = `${submissions.length} report${submissions.length !== 1 ? 's' : ''}`;
   if (currentMode === 'polygon') {
     modeLabelEl.textContent = 'Drawn area';
@@ -985,7 +1130,11 @@ document.getElementById('load-btn').addEventListener('click', () => {
     if (!Array.isArray(data) || data.length === 0) throw new Error('Expected a non-empty array of submission objects.');
     currentMode = 'paste';
     currentPolygonStr = null;
-    loadedPolygonStr = null;
+    loadedPolygonKey = null;
+    polygonRequestId += 1;
+    dateFrom = '';
+    dateTo = '';
+    syncDateInputs();
     clearTarget();
     updateUrlFromState(true);
     loadMap(data);
@@ -1006,8 +1155,12 @@ document.getElementById('reset-btn').addEventListener('click', () => {
   allSubmissions = [];
   currentMode = null;
   currentPolygonStr = null;
-  loadedPolygonStr = null;
+  loadedPolygonKey = null;
+  polygonRequestId += 1;
   clearTarget();
+  dateFrom = '';
+  dateTo = '';
+  syncDateInputs();
   photosOnly = false;
   photosOnlyCheckbox.checked = false;
   mySubmissionsStatusEl.textContent = '';
@@ -1143,22 +1296,26 @@ async function fetchTargetAndLoad() {
 }
 
 async function fetchAndLoadPolygon(vertices) {
+  const requestId = ++polygonRequestId;
   const statusEl = document.getElementById('draw-status');
   statusEl.textContent = 'Loading submissions\u2026';
 
   const polygonStr = polygonToString(vertices);
+  const requestKey = polygonKeyFor(polygonStr, dateFrom, dateTo);
+  const params = new URLSearchParams({ polygon: polygonStr });
+  if (dateFrom) params.set('from', localDayIso(dateFrom, false));
+  if (dateTo) params.set('to', localDayIso(dateTo, true));
   const targetPromise = fetchTargetIfNeeded();
 
   try {
-    const resp = await fetch(
-      `/api/submissions-in-polygon?polygon=${encodeURIComponent(polygonStr)}`
-    );
+    const resp = await fetch(`/api/submissions-in-polygon?${params}`);
     if (!resp.ok) {
       const body = await resp.json().catch(() => ({}));
       throw new Error(responseErrorMessage(resp, body));
     }
     const data = await resp.json();
     const targetResult = await targetPromise;
+    if (requestId !== polygonRequestId) return;
 
     if (currentTarget && targetResult.notFound) {
       window.alert('That submission is not available on the public map. Showing nearby reports instead.');
@@ -1170,17 +1327,23 @@ async function fetchAndLoadPolygon(vertices) {
     if (submissions.length === 0) {
       allSubmissions = [];
       targetSubmission = null;
-      loadedPolygonStr = currentPolygonStr;
-      statusEl.textContent = 'No public submissions found inside this polygon. Try a larger area.';
+      loadedPolygonKey = requestKey;
+      statusEl.textContent = dateFrom || dateTo
+        ? 'No public submissions found inside this polygon for this date range. Try a larger area or a wider date range.'
+        : 'No public submissions found inside this polygon. Try a larger area.';
+      if (isMapScreenVisible && currentMode === 'polygon') {
+        loadMap([], targetResult.target);
+      }
       return;
     }
     statusEl.textContent = 'Select the polygon tool and draw a shape on the map.';
     if (data.capped) {
-      window.alert(`Results are capped at ${data.results.length.toLocaleString()} submissions. Draw a smaller polygon to see all reports in an area.`);
+      window.alert(`Results are capped at ${data.results.length.toLocaleString()} submissions. Draw a smaller polygon or narrow the date range to see all reports.`);
     }
-    loadedPolygonStr = currentPolygonStr;
+    loadedPolygonKey = requestKey;
     loadMap(submissions, targetResult.target);
   } catch (e) {
+    if (requestId !== polygonRequestId) return;
     // Keep the reason on the draw tab after the alert is dismissed: it is
     // the only explanation left there.
     const isNetworkError = e instanceof TypeError;
@@ -1292,13 +1455,16 @@ function applyUrlState() {
   photosOnlyCheckbox.checked = photosOnly;
 
   if (polygonStr || target) {
-    const shouldFetchNewPolygonData =
-      Boolean(polygonStr) && polygonStr !== loadedPolygonStr;
-    const shouldFetchNewTarget = targetKeyFor(target) !== loadedTargetKey;
-
     currentMode = polygonStr ? 'polygon' : 'submission';
     currentPolygonStr = polygonStr;
     currentTarget = target;
+    dateFrom = polygonStr ? validDateInputValue(params.get('from')) : '';
+    dateTo = polygonStr ? validDateInputValue(params.get('to')) : '';
+    syncDateInputs();
+    const shouldFetchNewPolygonData =
+      Boolean(polygonStr) &&
+      polygonKeyFor(polygonStr, dateFrom, dateTo) !== loadedPolygonKey;
+    const shouldFetchNewTarget = targetKeyFor(target) !== loadedTargetKey;
 
     if (polygonStr) {
       document.getElementById('map-screen').style.display = 'none';
@@ -1333,7 +1499,10 @@ function applyUrlState() {
 
   if (params.get('mySubmissions') === '1') {
     currentPolygonStr = null;
-    loadedPolygonStr = null;
+    loadedPolygonKey = null;
+    dateFrom = '';
+    dateTo = '';
+    syncDateInputs();
     clearTarget();
     // Keep the current map visible when only the photosOnly URL param changes
     // (mirrors the keep-visible logic below for manually loaded data).
@@ -1351,18 +1520,21 @@ function applyUrlState() {
     // Keep the current map visible when only the photosOnly URL param changes
     // for manually loaded data. A linked report keeps its own state above.
     const keepMapForPhotoFilter =
-      loadedPolygonStr === null &&
+      loadedPolygonKey === null &&
       currentMode !== 'submission' &&
       allSubmissions.length > 0 &&
       isMapScreenVisible;
     currentPolygonStr = null;
     currentMode = null;
     clearTarget();
+    dateFrom = '';
+    dateTo = '';
+    syncDateInputs();
     if (keepMapForPhotoFilter) {
       applyPhotoFilter();
       return;
     }
-    loadedPolygonStr = null;
+    loadedPolygonKey = null;
     // No params — return to the paste/draw screen
     document.getElementById('map-screen').style.display = 'none';
     document.getElementById('paste-screen').style.display = 'flex';

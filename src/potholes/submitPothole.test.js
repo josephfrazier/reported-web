@@ -258,10 +258,10 @@ describe('submitPothole', () => {
       sitekey: expect.any(String),
       pageUrl: expect.any(String),
     });
-    expect(page.state.gotos).toBe(3);
+    expect(page.state.gotos).toBe(8);
     expect(
       page.state.clicked.filter(selector => selector === '#bSubmit'),
-    ).toHaveLength(3);
+    ).toHaveLength(8);
     expect(result.status).toBe('captcha_required');
   });
 

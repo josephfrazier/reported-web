@@ -9,12 +9,14 @@ import getSubmissions from './getSubmissions.js';
 export default async function getSubmissionsWithTasks({
   authenticate,
   createdAtAfter,
+  tasksUpdatedAfter,
   olderThan,
   limit,
 }) {
   const { results, total } = await getSubmissions({
     authenticate,
     createdAtAfter,
+    tasksUpdatedAfter,
     olderThan,
     limit,
   });

@@ -4269,11 +4269,19 @@ describe('Home', () => {
         tasks: [],
       },
     ];
-    await writeCachedSubmissions(cached);
+    await writeCachedSubmissions(cached, {
+      tasksCursor: '2026-02-06T00:00:00.000Z',
+    });
 
     const boundaryRow = {
       ...cached[0],
       tasks: [{ objectId: 'task-1' }],
+    };
+    // An older cached row whose tasks changed since the last sync: it comes
+    // back from the tasksUpdatedAfter query with its fresh tasks.
+    const refreshedOld = {
+      ...cached[1],
+      tasks: [{ objectId: 'task-2' }],
     };
     const freshRows = [
       {
@@ -4291,10 +4299,15 @@ describe('Home', () => {
         tasks: [],
       },
       boundaryRow,
+      refreshedOld,
     ];
-    const axiosPost = jest
-      .spyOn(axios, 'post')
-      .mockResolvedValue({ data: { submissions: freshRows } });
+    const axiosPost = jest.spyOn(axios, 'post').mockResolvedValue({
+      data: {
+        submissions: freshRows,
+        total: 4,
+        tasksSyncedAt: '2026-02-11T00:00:00.000Z',
+      },
+    });
 
     const homeRef = React.createRef();
     const tree = renderHome({
@@ -4310,12 +4323,21 @@ describe('Home', () => {
     expect(call[0]).toBe('/submissions');
     expect(call[1]).toBeUndefined();
     expect(call[2]).toEqual({
-      params: { createdAtAfter: '2026-02-05T00:00:00.000Z' },
+      params: {
+        createdAtAfter: '2026-02-05T00:00:00.000Z',
+        tasksUpdatedAfter: '2026-02-06T00:00:00.000Z',
+      },
     });
 
-    const merged = [freshRows[0], boundaryRow, freshRows[1], cached[1]];
+    const merged = [freshRows[0], boundaryRow, freshRows[1], refreshedOld];
     expect(homeRef.current.state.submissions).toEqual(merged);
     expect(await readCachedList()).toEqual(merged);
+    expect(await readCachedSubmissions()).toEqual({
+      submissions: merged,
+      complete: true,
+      cursor: '2026-02-10T00:00:00.000Z',
+      tasksCursor: '2026-02-11T00:00:00.000Z',
+    });
 
     tree.unmount();
     axiosPost.mockRestore();
@@ -4342,9 +4364,13 @@ describe('Home', () => {
         tasks: [],
       },
     ];
-    const axiosPost = jest
-      .spyOn(axios, 'post')
-      .mockResolvedValue({ data: { submissions: serverSubmissions } });
+    const axiosPost = jest.spyOn(axios, 'post').mockResolvedValue({
+      data: {
+        submissions: serverSubmissions,
+        total: 2,
+        tasksSyncedAt: '2026-02-06T00:00:00.000Z',
+      },
+    });
 
     const homeRef = React.createRef();
     const tree = renderHome({
@@ -4361,7 +4387,12 @@ describe('Home', () => {
     expect(call[1]).toBeUndefined();
     expect(call[2]).toBeUndefined();
     expect(homeRef.current.state.submissions).toEqual(serverSubmissions);
-    expect(await readCachedList()).toEqual(serverSubmissions);
+    expect(await readCachedSubmissions()).toEqual({
+      submissions: serverSubmissions,
+      complete: true,
+      cursor: '2026-02-05T00:00:00.000Z',
+      tasksCursor: '2026-02-06T00:00:00.000Z',
+    });
 
     tree.unmount();
     axiosPost.mockRestore();
@@ -5509,7 +5540,11 @@ describe('Home', () => {
     const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
       if (url === '/submissions/all') {
         return Promise.resolve({
-          data: { submissions: allSubmissions, total: 3 },
+          data: {
+            submissions: allSubmissions,
+            total: 3,
+            tasksSyncedAt: '2026-01-04T00:00:00.000Z',
+          },
         });
       }
       return Promise.resolve({ data: {} });
@@ -5543,10 +5578,11 @@ describe('Home', () => {
     expect(homeRef.current.state.isLoadingAllPreviousSubmissions).toBe(false);
     expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('3/3');
     // Loading all leaves a complete cache, so newer rows can be fetched
-    // incrementally next time.
+    // incrementally next time, along with tasks changed since this sync.
     const cached = await readCachedSubmissions();
     expect(cached.submissions).toEqual(allSubmissions);
     expect(cached.complete).toBe(true);
+    expect(cached.tasksCursor).toBe('2026-01-04T00:00:00.000Z');
 
     tree.unmount();
     axiosPost.mockRestore();

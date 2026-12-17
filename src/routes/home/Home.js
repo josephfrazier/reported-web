@@ -2899,25 +2899,32 @@ class Home extends React.Component {
       });
     }
 
-    // A complete cache only needs rows created after its stored cursor; an
-    // incomplete cache or one without a usable cursor fetches the first page.
+    // A complete cache only needs rows created after its stored cursor and
+    // submissions whose tasks changed since its last sync (`tasksUpdatedAfter`);
+    // an incomplete cache, or one missing either cursor, fetches the first
+    // page.
     const createdAtAfter = cached && cached.complete ? cached.cursor : null;
-    const incremental = Boolean(createdAtAfter);
+    const tasksUpdatedAfter =
+      cached && cached.complete ? cached.tasksCursor : null;
+    const incremental = Boolean(createdAtAfter && tasksUpdatedAfter);
 
-    // No body: the route reads none (only the optional `createdAtAfter` query
-    // param). It authenticates with the session cookie and answers with this
-    // reader's submissions. Handing it the form's state meant sending
-    // everything in it, files included, for a request that uses none of it.
+    // No body: the route reads none (only the optional `createdAtAfter` and
+    // `tasksUpdatedAfter` query params). It authenticates with the session
+    // cookie and answers with this reader's submissions. Handing it the form's
+    // state meant sending everything in it, files included, for a request that
+    // uses none of it.
     try {
       const { data } = await axios.post(
         '/submissions',
         undefined,
-        incremental ? { params: { createdAtAfter } } : undefined,
+        incremental
+          ? { params: { createdAtAfter, tasksUpdatedAfter } }
+          : undefined,
       );
       if (cacheRequestId !== this.previousSubmissionsCacheRequestId) {
         return;
       }
-      const { submissions: serverSubmissions } = data;
+      const { submissions: serverSubmissions, tasksSyncedAt } = data;
       const submissions = incremental
         ? mergeSubmissions(cached.submissions, serverSubmissions)
         : serverSubmissions;
@@ -2932,10 +2939,10 @@ class Home extends React.Component {
       // A non-incremental response is the whole history only when it carried
       // every submission. A first page is not complete, so the next load
       // fetches page one again instead of asking only for newer rows.
-      writeCachedSubmissions(
-        submissions,
-        incremental ? undefined : { complete: submissions.length >= total },
-      );
+      writeCachedSubmissions(submissions, {
+        complete: incremental ? true : submissions.length >= total,
+        tasksCursor: tasksSyncedAt ?? cached?.tasksCursor ?? null,
+      });
     } catch (error) {
       if (cacheRequestId !== this.previousSubmissionsCacheRequestId) {
         return;
@@ -3024,7 +3031,7 @@ class Home extends React.Component {
     axios
       .post('/submissions/all')
       .then(({ data }) => {
-        const { submissions, total } = data;
+        const { submissions, total, tasksSyncedAt } = data;
         this.setState({
           submissions,
           previousSubmissionsTotal: total,
@@ -3032,7 +3039,9 @@ class Home extends React.Component {
           isLoadingAllPreviousSubmissions: false,
           hasLoadedPreviousSubmissions: true,
         });
-        writeCachedSubmissions(submissions);
+        writeCachedSubmissions(submissions, {
+          tasksCursor: tasksSyncedAt ?? null,
+        });
       })
       .catch(error => {
         this.setState({

@@ -7,24 +7,30 @@ import accountIdentifiers from './accountIdentifiers.js';
 // once (see the /submissions route).
 const SUBMISSIONS_PAGE_SIZE = 100;
 
-const INVALID_CREATED_AT_AFTER_MESSAGE =
-  'Query parameter "createdAtAfter" must be an ISO 8601 timestamp.';
-
-// Parse the optional `createdAtAfter` cursor the client sends with a cached
-// list: the newest `createdAt` it already has.
-export const parseCreatedAtAfterParam = value => {
+const parseTimestampParam = (name, value) => {
   if (value === undefined) {
     return null;
   }
   if (typeof value !== 'string') {
-    throw new Error(INVALID_CREATED_AT_AFTER_MESSAGE);
+    throw new Error(`Query parameter "${name}" must be an ISO 8601 timestamp.`);
   }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
-    throw new Error(INVALID_CREATED_AT_AFTER_MESSAGE);
+    throw new Error(`Query parameter "${name}" must be an ISO 8601 timestamp.`);
   }
   return date;
 };
+
+// Parse the optional `createdAtAfter` cursor the client sends with a cached
+// list: the newest `createdAt` it already has.
+export const parseCreatedAtAfterParam = value =>
+  parseTimestampParam('createdAtAfter', value);
+
+// Parse the optional `tasksUpdatedAfter` cursor the client sends with a cached
+// list: the server time of its last sync, so tasks changed since then bring
+// their submissions back.
+export const parseTasksUpdatedAfterParam = value =>
+  parseTimestampParam('tasksUpdatedAfter', value);
 
 // The query for the submissions this reporter may see. The caller adds the
 // sort, the cursor and the page's limit.
@@ -78,16 +84,52 @@ function submissionsOlderThan({ timeofreport, createdAt }) {
   return Parse.Query.or(olderPhoto, samePhotoOlderRow);
 }
 
+// The submissions whose tasks changed since `tasksUpdatedAfter`. Creating or
+// editing a task does not touch its submission, so a submission's own
+// `createdAt` cannot find these. Tasks updated since a recent sync are few, so
+// the task query runs first and the submissions are then narrowed to the
+// reporter's own, the same way submissionsQuery finds them.
+async function submissionsWithUpdatedTasks({ user, tasksUpdatedAfter }) {
+  const Task = Parse.Object.extend('tasks');
+  const taskQuery = new Parse.Query(Task);
+  taskQuery.greaterThanOrEqualTo('updatedAt', tasksUpdatedAfter);
+  taskQuery.limit(Number.MAX_SAFE_INTEGER);
+  const tasks = await taskQuery.find();
+
+  const submissionIds = [
+    ...new Set(tasks.map(task => task.get('submission')?.id).filter(Boolean)),
+  ];
+  if (submissionIds.length === 0) {
+    return [];
+  }
+
+  const Submission = Parse.Object.extend('submission');
+  const updatedQuery = Parse.Query.and(
+    submissionsQuery(user),
+    new Parse.Query(Submission).containedIn('objectId', submissionIds),
+  );
+  return updatedQuery.find({ useMasterKey: true });
+}
+
+const timeOf = value => (value ? new Date(value).getTime() : 0);
+const byNewest = (a, b) =>
+  timeOf(b.get('timeofreport')) - timeOf(a.get('timeofreport')) ||
+  timeOf(b.createdAt) - timeOf(a.createdAt);
+
 // `authenticate` is injected for testability; in production it comes from
 // src/session.js, so the query runs for whoever the request is authenticated
 // as.
 //
 // Resolves to `{ results, total }`: one page of the reporter's submissions and
 // how many there are in all, so the list can tell whether another page exists
-// without fetching the whole history.
+// without fetching the whole history. With `tasksUpdatedAfter` (the cache's
+// last sync time), submissions whose tasks changed since then are included
+// too, so an incremental sync refreshes their tasks rather than leaving the
+// cached copy stale.
 const getSubmissions = ({
   authenticate,
   createdAtAfter = null,
+  tasksUpdatedAfter = null,
   olderThan,
   limit,
 }) =>
@@ -120,7 +162,20 @@ const getSubmissions = ({
     return Promise.all([
       pageQuery.find({ useMasterKey: true }),
       submissionsQuery(user).count({ useMasterKey: true }),
-    ]).then(([results, total]) => ({ results, total }));
+      tasksUpdatedAfter
+        ? submissionsWithUpdatedTasks({ user, tasksUpdatedAfter })
+        : Promise.resolve([]),
+    ]).then(([results, total, refreshed]) => {
+      if (refreshed.length === 0) {
+        return { results, total };
+      }
+      const seen = new Set(results.map(result => result.id));
+      const combined = [
+        ...results,
+        ...refreshed.filter(result => !seen.has(result.id)),
+      ].sort(byNewest);
+      return { results: combined, total };
+    });
   });
 
 export default getSubmissions;

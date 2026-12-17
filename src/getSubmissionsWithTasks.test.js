@@ -23,6 +23,7 @@ describe('getSubmissionsWithTasks', () => {
   let stopParseServer;
   let withTasks;
   let withoutTasks;
+  let tlcTask;
 
   beforeAll(async () => {
     // The master key is passed for getSubmissions()'s listing query; the task
@@ -63,7 +64,7 @@ describe('getSubmissionsWithTasks', () => {
       await task.save();
       return task;
     };
-    await createTask({
+    tlcTask = await createTask({
       submission: withTasks,
       action: 'submit 311 complaint',
       case_id: 'TLC-12345',
@@ -201,5 +202,45 @@ describe('getSubmissionsWithTasks', () => {
 
     // The count is still the account's whole history.
     expect(page).toEqual({ submissions: [], total: 3 });
+  });
+
+  test('refreshes older submissions whose tasks changed after tasksUpdatedAfter', async () => {
+    const cursor = new Date();
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    tlcTask.set('case_id', 'TLC-99999');
+    await tlcTask.save();
+
+    const Task = Parse.Object.extend('tasks');
+    const added = new Task();
+    added.set('submission', withoutTasks);
+    added.set('action', 'submit 311 illegal parking complaint');
+    added.set('case_id', 'NYPD-54321');
+    await added.save();
+
+    const { submissions, total } = await getSubmissionsWithTasks({
+      authenticate,
+      createdAtAfter: new Date(Date.now() + 60_000),
+      tasksUpdatedAfter: cursor,
+    });
+
+    expect(total).toBe(3);
+    expect(submissions.map(submission => submission.objectId)).toEqual([
+      withTasks.id,
+      withoutTasks.id,
+    ]);
+    expect(submissions[0].tasks).toContainEqual(
+      expect.objectContaining({ objectId: tlcTask.id, case_id: 'TLC-99999' }),
+    );
+    expect(submissions[1]).toMatchObject({
+      objectId: withoutTasks.id,
+      tasks: [
+        {
+          objectId: added.id,
+          action: 'submit 311 illegal parking complaint',
+          case_id: 'NYPD-54321',
+        },
+      ],
+    });
   });
 });

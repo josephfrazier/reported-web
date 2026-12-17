@@ -4176,6 +4176,36 @@ describe('Home', () => {
     tree.unmount();
   });
 
+  test('shows the loaded count beside the account total', () => {
+    const initialState = {
+      email: 'test@example.com',
+      loginSuccessful: true,
+    };
+
+    const homeRef = React.createRef();
+    const tree = renderHome({ initialState, homeRef });
+    renderer.act(() => {
+      homeRef.current.setState({
+        submissions: [{ objectId: 'loaded-1' }, { objectId: 'loaded-2' }],
+        previousSubmissionsTotal: 11076,
+        hasLoadedPreviousSubmissions: true,
+      });
+    });
+
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('2/11076');
+
+    // An empty history says 0, not "0/0".
+    renderer.act(() => {
+      homeRef.current.setState({
+        submissions: [],
+        previousSubmissionsTotal: 0,
+      });
+    });
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe(0);
+
+    tree.unmount();
+  });
+
   test('shows cached submissions while the fresh list loads', async () => {
     await clearCachedSubmissions();
     const cached = [{ objectId: 'cached-1', timeofreport: 'cached' }];
@@ -4239,11 +4269,19 @@ describe('Home', () => {
         tasks: [],
       },
     ];
-    await writeCachedSubmissions(cached);
+    await writeCachedSubmissions(cached, {
+      tasksCursor: '2026-02-06T00:00:00.000Z',
+    });
 
     const boundaryRow = {
       ...cached[0],
       tasks: [{ objectId: 'task-1' }],
+    };
+    // An older cached row whose tasks changed since the last sync: it comes
+    // back from the tasksUpdatedAfter query with its fresh tasks.
+    const refreshedOld = {
+      ...cached[1],
+      tasks: [{ objectId: 'task-2' }],
     };
     const freshRows = [
       {
@@ -4261,10 +4299,15 @@ describe('Home', () => {
         tasks: [],
       },
       boundaryRow,
+      refreshedOld,
     ];
-    const axiosPost = jest
-      .spyOn(axios, 'post')
-      .mockResolvedValue({ data: { submissions: freshRows } });
+    const axiosPost = jest.spyOn(axios, 'post').mockResolvedValue({
+      data: {
+        submissions: freshRows,
+        total: 4,
+        tasksSyncedAt: '2026-02-11T00:00:00.000Z',
+      },
+    });
 
     const homeRef = React.createRef();
     const tree = renderHome({
@@ -4280,12 +4323,21 @@ describe('Home', () => {
     expect(call[0]).toBe('/submissions');
     expect(call[1]).toBeUndefined();
     expect(call[2]).toEqual({
-      params: { createdAtAfter: '2026-02-05T00:00:00.000Z' },
+      params: {
+        createdAtAfter: '2026-02-05T00:00:00.000Z',
+        tasksUpdatedAfter: '2026-02-06T00:00:00.000Z',
+      },
     });
 
-    const merged = [freshRows[0], boundaryRow, freshRows[1], cached[1]];
+    const merged = [freshRows[0], boundaryRow, freshRows[1], refreshedOld];
     expect(homeRef.current.state.submissions).toEqual(merged);
     expect(await readCachedList()).toEqual(merged);
+    expect(await readCachedSubmissions()).toEqual({
+      submissions: merged,
+      complete: true,
+      cursor: '2026-02-10T00:00:00.000Z',
+      tasksCursor: '2026-02-11T00:00:00.000Z',
+    });
 
     tree.unmount();
     axiosPost.mockRestore();
@@ -4312,9 +4364,13 @@ describe('Home', () => {
         tasks: [],
       },
     ];
-    const axiosPost = jest
-      .spyOn(axios, 'post')
-      .mockResolvedValue({ data: { submissions: serverSubmissions } });
+    const axiosPost = jest.spyOn(axios, 'post').mockResolvedValue({
+      data: {
+        submissions: serverSubmissions,
+        total: 2,
+        tasksSyncedAt: '2026-02-06T00:00:00.000Z',
+      },
+    });
 
     const homeRef = React.createRef();
     const tree = renderHome({
@@ -4331,7 +4387,12 @@ describe('Home', () => {
     expect(call[1]).toBeUndefined();
     expect(call[2]).toBeUndefined();
     expect(homeRef.current.state.submissions).toEqual(serverSubmissions);
-    expect(await readCachedList()).toEqual(serverSubmissions);
+    expect(await readCachedSubmissions()).toEqual({
+      submissions: serverSubmissions,
+      complete: true,
+      cursor: '2026-02-05T00:00:00.000Z',
+      tasksCursor: '2026-02-06T00:00:00.000Z',
+    });
 
     tree.unmount();
     axiosPost.mockRestore();
@@ -5341,11 +5402,11 @@ describe('Home', () => {
     });
   });
 
-  test('asks for the previous submissions without posting anything', async () => {
+  test('asks for the first page of previous submissions without posting the form state', async () => {
     await clearCachedSubmissions();
     const axiosPost = jest
       .spyOn(axios, 'post')
-      .mockResolvedValue({ data: { submissions: [] } });
+      .mockResolvedValue({ data: { submissions: [], total: 0 } });
     const consoleError = jest
       .spyOn(console, 'error')
       .mockImplementation(() => {});
@@ -5363,14 +5424,165 @@ describe('Home', () => {
     const call = axiosPost.mock.calls.find(([url]) => url === '/submissions');
 
     expect(call[0]).toBe('/submissions');
-    // The route reads no body: it authenticates with the session cookie and
-    // answers with this reader's submissions. It used to be handed the whole
-    // form state, and axios sends every `File` in a body as a multipart file
-    // part: with a plate picked off a photo in that state, the server's multer
-    // refused the request outright and the previous submissions never loaded.
+    // The first page sends no body: the route authenticates with the session
+    // cookie. It used to be handed the whole form state, and axios sends
+    // every `File` in a body as a multipart file part: with a plate picked
+    // off a photo in that state, the server's multer refused the request
+    // outright and the previous submissions never loaded.
     expect(call[1]).toBeUndefined();
     // No cache, so there is no `createdAtAfter` cursor either.
     expect(call[2]).toBeUndefined();
+
+    tree.unmount();
+    axiosPost.mockRestore();
+    consoleError.mockRestore();
+  });
+
+  test('appends the next page of previous submissions', async () => {
+    await clearCachedSubmissions();
+    const firstPage = [
+      {
+        objectId: 'first',
+        reqnumber: '1',
+        timeofreport: '2026-01-02T00:00:00.000Z',
+        createdAt: '2026-01-02T00:00:01.000Z',
+      },
+    ];
+    const secondPage = [
+      {
+        objectId: 'second',
+        reqnumber: '2',
+        timeofreport: '2026-01-01T00:00:00.000Z',
+      },
+    ];
+    const axiosPost = jest
+      .spyOn(axios, 'post')
+      .mockImplementation((url, body) => {
+        if (url === '/submissions') {
+          return Promise.resolve({
+            data: body?.olderThan
+              ? { submissions: secondPage, total: 2 }
+              : { submissions: firstPage, total: 2 },
+          });
+        }
+        return Promise.resolve({ data: {} });
+      });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    const homeRef = React.createRef();
+    let tree;
+    renderer.act(() => {
+      tree = renderHome({ initialState: { loginSuccessful: true }, homeRef });
+    });
+
+    await renderer.act(async () => {
+      await homeRef.current.loadPreviousSubmissions();
+    });
+    expect(homeRef.current.state.submissions).toEqual(firstPage);
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('1/2');
+
+    await renderer.act(async () => {
+      await homeRef.current.loadMorePreviousSubmissions();
+    });
+
+    const calls = axiosPost.mock.calls.filter(
+      ([url]) => url === '/submissions',
+    );
+    // The first page has no cursor; the second is keyed on the last row the
+    // list holds, not on how many rows it holds.
+    expect(calls.map(([, body]) => body)).toEqual([
+      undefined,
+      {
+        olderThan: {
+          timeofreport: '2026-01-02T00:00:00.000Z',
+          createdAt: '2026-01-02T00:00:01.000Z',
+        },
+      },
+    ]);
+    expect(homeRef.current.state.submissions).toEqual([
+      ...firstPage,
+      ...secondPage,
+    ]);
+    expect(homeRef.current.state.previousSubmissionsTotal).toBe(2);
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('2/2');
+    // The first page is not the whole history, so the cache is not marked
+    // complete; the next load fetches page one again rather than asking only
+    // for rows newer than its cursor.
+    expect(await readCachedList()).toEqual(firstPage);
+    expect((await readCachedSubmissions()).complete).toBe(false);
+
+    tree.unmount();
+    axiosPost.mockRestore();
+    consoleError.mockRestore();
+  });
+
+  test('loads the whole history at once', async () => {
+    await clearCachedSubmissions();
+    const allSubmissions = [
+      {
+        objectId: 'newest',
+        reqnumber: '3',
+        timeofreport: '2026-01-03T00:00:00.000Z',
+      },
+      {
+        objectId: 'middle',
+        reqnumber: '2',
+        timeofreport: '2026-01-02T00:00:00.000Z',
+      },
+      {
+        objectId: 'oldest',
+        reqnumber: '1',
+        timeofreport: '2026-01-01T00:00:00.000Z',
+      },
+    ];
+    const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
+      if (url === '/submissions/all') {
+        return Promise.resolve({
+          data: {
+            submissions: allSubmissions,
+            total: 3,
+            tasksSyncedAt: '2026-01-04T00:00:00.000Z',
+          },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    const homeRef = React.createRef();
+    let tree;
+    renderer.act(() => {
+      tree = renderHome({ initialState: { loginSuccessful: true }, homeRef });
+    });
+
+    // Start with a page loaded: the all-history response replaces it.
+    renderer.act(() => {
+      homeRef.current.setState({
+        submissions: [allSubmissions[0]],
+        previousSubmissionsTotal: 3,
+        hasLoadedPreviousSubmissions: true,
+      });
+    });
+
+    await renderer.act(async () => {
+      await homeRef.current.loadAllPreviousSubmissions();
+    });
+
+    expect(axiosPost).toHaveBeenCalledWith('/submissions/all');
+    expect(homeRef.current.state.submissions).toEqual(allSubmissions);
+    expect(homeRef.current.state.previousSubmissionsTotal).toBe(3);
+    expect(homeRef.current.state.isLoadingAllPreviousSubmissions).toBe(false);
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('3/3');
+    // Loading all leaves a complete cache, so newer rows can be fetched
+    // incrementally next time, along with tasks changed since this sync.
+    const cached = await readCachedSubmissions();
+    expect(cached.submissions).toEqual(allSubmissions);
+    expect(cached.complete).toBe(true);
+    expect(cached.tasksCursor).toBe('2026-01-04T00:00:00.000Z');
 
     tree.unmount();
     axiosPost.mockRestore();

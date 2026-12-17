@@ -26,12 +26,13 @@ import { geosearch } from './geoclient.js';
 import getVehicleType from './getVehicleType.js';
 import srlookup from './srlookup.js';
 import getSubmissionsWithTasks from './getSubmissionsWithTasks.js';
+import { parseSinceParam } from './getSubmissions.js';
 import submissionsCsv from './submissionsCsv.js';
-import getPublicSubmission, {
-  caseIdsForSubmissions,
-  PUBLIC_SUBMISSION_FIELDS,
-  publicSubmissionJson,
-} from './getPublicSubmission.js';
+import getPublicSubmission from './getPublicSubmission.js';
+import getSubmissionsInPolygon, {
+  parseDateRange,
+  parsePolygonParam,
+} from './getSubmissionsInPolygon.js';
 import deleteSubmission from './deleteSubmission.js';
 import createSubmission from './createSubmission.js';
 import uploadAttachment from './uploadAttachment.js';
@@ -383,8 +384,17 @@ app.use('/submissions/all', (req, res) => {
 // The Previous Submissions list asks for one page at a time. The page size is
 // fixed in getSubmissions.js and the client sends the sort keys of the last
 // row it holds as `after`, so rows inserted or deleted between pages cannot
-// shift the boundary. A missing or malformed cursor means the first page.
+// shift the boundary. A missing or malformed cursor means the first page. A
+// complete cache asks only for rows created since its cursor (`since`).
 app.use('/submissions', (req, res) => {
+  let since;
+  try {
+    since = parseSinceParam(req.query.since);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+    return;
+  }
+
   const cursor = req.body?.after;
   const timeofreport = new Date(cursor?.timeofreport);
   const createdAt = new Date(cursor?.createdAt);
@@ -396,6 +406,7 @@ app.use('/submissions', (req, res) => {
       : undefined;
   getSubmissionsWithTasks({
     authenticate: authenticateRequest(req, res),
+    since,
     after,
   })
     .then(({ submissions, total }) => {
@@ -688,76 +699,22 @@ app.get('/submissions-map', async (req, res) => {
   res.sendFile(path.resolve(__dirname, 'public', 'submissions-map.html'));
 });
 
-const POLYGON_RESULT_LIMIT = 10000;
-
 app.get('/api/submissions-in-polygon', (req, res) => {
-  let polygonCoords = null;
-
-  const polygonParam = req.query.polygon;
-  if (typeof polygonParam !== 'string' || !polygonParam.trim()) {
-    res.status(400).json({
-      error:
-        'Query parameter "polygon" is required and must be a non-empty string.',
-    });
-    return;
-  }
-
-  const rawVertices = polygonParam.trim().split(';');
-  if (rawVertices.length < 3) {
-    res.status(400).json({ error: 'Polygon must have at least 3 vertices.' });
-    return;
-  }
+  let polygonCoords;
+  let dateRange;
   try {
-    polygonCoords = rawVertices.map((pair, idx) => {
-      const parts = pair.split(',');
-      if (parts.length !== 2) {
-        throw new Error(`Vertex ${idx} is invalid: expected "lat,lng"`);
-      }
-      const lat = parseFloat(parts[0]);
-      const lng = parseFloat(parts[1]);
-      if (Number.isNaN(lat) || Number.isNaN(lng)) {
-        throw new Error(`Vertex ${idx} has non-numeric coordinates`);
-      }
-      if (lat < -90 || lat > 90) {
-        throw new Error(`Vertex ${idx} latitude out of range (-90 to 90)`);
-      }
-      if (lng < -180 || lng > 180) {
-        throw new Error(`Vertex ${idx} longitude out of range (-180 to 180)`);
-      }
-      return [lng, lat];
+    polygonCoords = parsePolygonParam(req.query.polygon);
+    dateRange = parseDateRange({
+      from: req.query.from,
+      to: req.query.to,
     });
   } catch (e) {
     res.status(400).json({ error: e.message });
     return;
   }
 
-  const Submission = Parse.Object.extend('submission');
-  const query = new Parse.Query(Submission);
-  query.withinPolygon('location', polygonCoords);
-  query.equalTo('can_be_shared_publicly', true);
-  query.notEqualTo('license', 'TEST');
-  query.limit(POLYGON_RESULT_LIMIT);
-  query.select(PUBLIC_SUBMISSION_FIELDS);
-
-  query
-    // The submissions this returns belong to other users by design (that is
-    // the point of the public map), and their ACLs only name their own
-    // owner, so this read has to bypass them. Granting public read access at
-    // creation time instead would expose every field the reporters did not
-    // agree to share (name, phone, and so on), so the master key stays.
-    .find({ useMasterKey: true })
-    .then(async parseResults => {
-      const caseIds = await caseIdsForSubmissions(parseResults);
-      const results = parseResults.map(submission => ({
-        ...publicSubmissionJson(submission),
-        case_ids: [...(caseIds.get(submission.id) || [])],
-      }));
-
-      res.json({
-        results,
-        capped: parseResults.length >= POLYGON_RESULT_LIMIT,
-      });
-    })
+  getSubmissionsInPolygon({ polygonCoords, ...dateRange })
+    .then(data => res.json(data))
     .catch(handlePromiseRejection(res));
 });
 

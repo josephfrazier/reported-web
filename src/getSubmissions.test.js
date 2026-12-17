@@ -8,7 +8,7 @@
  */
 
 import Parse from 'parse/node';
-import getSubmissions from './getSubmissions.js';
+import getSubmissions, { parseSinceParam } from './getSubmissions.js';
 import startRealParseServer from './testUtils/realParseServer.js';
 
 jest.setTimeout(30000);
@@ -194,4 +194,53 @@ describe('getSubmissions', () => {
     ]);
     expect(total).toBe(1);
   });
+
+  test('returns only submissions created at or after since', async () => {
+    // Keep the new row's createdAt strictly later than the rows created in
+    // beforeAll, even on a fast server clock.
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const Submission = Parse.Object.extend('submission');
+    const latest = new Submission();
+    latest.set('Username', username);
+    // Older violation time, later createdAt: the cursor must use createdAt.
+    latest.set('timeofreport', new Date('2026-09-01T00:00:00.000Z'));
+    await latest.save();
+
+    const { results } = await getSubmissions({
+      authenticate,
+      since: latest.createdAt,
+    });
+
+    expect(results.map(result => result.id)).toEqual([latest.id]);
+  });
+
+  test('returns no submissions when since is after every row', async () => {
+    const { results } = await getSubmissions({
+      authenticate,
+      since: new Date(Date.now() + 60_000),
+    });
+
+    expect(results).toEqual([]);
+  });
+});
+
+describe('parseSinceParam', () => {
+  test('returns null when absent', () => {
+    expect(parseSinceParam(undefined)).toBeNull();
+  });
+
+  test('parses an ISO timestamp', () => {
+    expect(parseSinceParam('2026-09-03T15:00:00.000Z')).toEqual(
+      new Date('2026-09-03T15:00:00.000Z'),
+    );
+  });
+
+  test.each([null, '', '  ', 'not a date', ['2026-09-03']])(
+    'rejects invalid value %p',
+    value => {
+      expect(() => parseSinceParam(value)).toThrow(
+        'Query parameter "since" must be an ISO 8601 timestamp.',
+      );
+    },
+  );
 });

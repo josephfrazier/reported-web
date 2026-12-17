@@ -8,17 +8,19 @@ import getSubmissions from './getSubmissions.js';
 // Resolves to `{ submissions, total }` for one page.
 export default async function getSubmissionsWithTasks({
   authenticate,
+  since,
   after,
   limit,
 }) {
   const { results, total } = await getSubmissions({
     authenticate,
+    since,
     after,
     limit,
   });
 
-  // A page past the end has no submissions to join, and an empty containedIn
-  // is not worth asking Parse about.
+  // A page past the end, or an incremental sync with no new rows: don't issue
+  // the task query for an empty pointer list.
   if (results.length === 0) {
     return { submissions: [], total };
   }

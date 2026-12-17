@@ -32,11 +32,12 @@ const refererHost = value => {
 };
 
 // The submissions map's search is either a polygon drawn on the map or a
-// linked report: `polygon`, `submission`/`objectId` and `case_id` travel in
-// the page URL and the map's two API requests. Keep those, so a search can be
-// replayed from /submissions-map?..., while every other endpoint's query
-// string stays out of the log so tokens and personal values never reach it.
-// `objectId` is the API's name for the page's `submission`.
+// linked report: `polygon`, `from`/`to`, `submission`/`objectId` and
+// `case_id` travel in the page URL and the map's two API requests. Keep
+// those, so a search can be replayed from /submissions-map?..., while every
+// other endpoint's query string stays out of the log so tokens and personal
+// values never reach it. `objectId` is the API's name for the page's
+// `submission`.
 const SEARCH_QUERY_PATHS = new Set([
   '/submissions-map',
   '/api/submissions-in-polygon',
@@ -44,6 +45,7 @@ const SEARCH_QUERY_PATHS = new Set([
 ]);
 const MAX_LOGGED_SEARCH_LENGTH = 4096;
 const MAX_LOGGED_ID_LENGTH = 200;
+const MAX_LOGGED_DATE_LENGTH = 64;
 
 const stringParam = (value, maxLength) =>
   typeof value === 'string' && value !== ''
@@ -72,6 +74,14 @@ const searchQuery = req => {
     stringParam(query.objectId, MAX_LOGGED_ID_LENGTH);
   if (submission !== undefined) {
     fields.searchSubmission = submission;
+  }
+  const from = stringParam(query.from, MAX_LOGGED_DATE_LENGTH);
+  if (from !== undefined) {
+    fields.searchFrom = from;
+  }
+  const to = stringParam(query.to, MAX_LOGGED_DATE_LENGTH);
+  if (to !== undefined) {
+    fields.searchTo = to;
   }
   return fields;
 };

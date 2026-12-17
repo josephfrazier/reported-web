@@ -73,6 +73,7 @@ import {
   removeCachedSubmission,
   writeCachedSubmissions,
 } from './submissionsCache.js';
+import { mergeSubmissions } from './submissionsSync.js';
 
 // The value is an object; the serialization (and the cookie's attributes)
 // live in src/homeStateCookie.js, which the server also uses to read and
@@ -2866,47 +2867,84 @@ class Home extends React.Component {
     }, 3000);
   };
 
-  loadPreviousSubmissions = () => {
+  loadPreviousSubmissions = async () => {
     if (this.state.isPreviousSubmissionsLoading) {
       return;
     }
 
-    // Show the cached recent submissions (if any) immediately, then replace
-    // them with the fresh page once the fetch completes.
-    const cachedSubmissions = readCachedSubmissions();
-    if (cachedSubmissions) {
-      this.setState({
-        submissions: cachedSubmissions,
-        hasLoadedPreviousSubmissions: true,
-      });
-    }
+    const cacheRequestId = (this.previousSubmissionsCacheRequestId || 0) + 1;
+    this.previousSubmissionsCacheRequestId = cacheRequestId;
 
     this.setState({
       isPreviousSubmissionsLoading: true,
     });
 
-    // The first page needs no cursor; the route authenticates with the
-    // session cookie and answers with one page of this reader's submissions.
-    // Handing it the form's state used to send everything in it, files
-    // included, for a request that uses none of it.
-    axios
-      .post('/submissions')
-      .then(({ data }) => {
-        const { submissions, total } = data;
-        this.setState({
-          submissions,
-          previousSubmissionsTotal: total,
-          isPreviousSubmissionsLoading: false,
-          hasLoadedPreviousSubmissions: true,
-        });
-        writeCachedSubmissions(submissions);
-      })
-      .catch(error => {
-        this.setState({
-          isPreviousSubmissionsLoading: false,
-        });
-        Home.handleAxiosError(error);
+    const cached = await readCachedSubmissions();
+    if (cacheRequestId !== this.previousSubmissionsCacheRequestId) {
+      return;
+    }
+
+    // Show the cached submissions (if any) as soon as IndexedDB answers, then
+    // replace or extend them with the server's response. A later load or
+    // logout bumps the request id, so a stale result can't overwrite newer
+    // state.
+    if (
+      cached &&
+      !this.state.hasLoadedPreviousSubmissions &&
+      this.isLoggedIn()
+    ) {
+      this.setState({
+        submissions: cached.submissions,
+        hasLoadedPreviousSubmissions: true,
       });
+    }
+
+    // A complete cache only needs rows created after its stored cursor; an
+    // incomplete cache or one without a usable cursor fetches the first page.
+    const since = cached && cached.complete ? cached.cursor : null;
+    const incremental = Boolean(since);
+
+    // No body: the route reads none (only the optional `since` query param).
+    // It authenticates with the session cookie and answers with this reader's
+    // submissions. Handing it the form's state meant sending everything in it,
+    // files included, for a request that uses none of it.
+    try {
+      const { data } = await axios.post(
+        '/submissions',
+        undefined,
+        incremental ? { params: { since } } : undefined,
+      );
+      if (cacheRequestId !== this.previousSubmissionsCacheRequestId) {
+        return;
+      }
+      const { submissions: serverSubmissions } = data;
+      const submissions = incremental
+        ? mergeSubmissions(cached.submissions, serverSubmissions)
+        : serverSubmissions;
+      const total =
+        typeof data.total === 'number' ? data.total : submissions.length;
+      this.setState({
+        submissions,
+        previousSubmissionsTotal: total,
+        isPreviousSubmissionsLoading: false,
+        hasLoadedPreviousSubmissions: true,
+      });
+      // A non-incremental response is the whole history only when it carried
+      // every submission. A first page is not complete, so the next load
+      // fetches page one again instead of asking only for newer rows.
+      writeCachedSubmissions(
+        submissions,
+        incremental ? undefined : { complete: submissions.length >= total },
+      );
+    } catch (error) {
+      if (cacheRequestId !== this.previousSubmissionsCacheRequestId) {
+        return;
+      }
+      this.setState({
+        isPreviousSubmissionsLoading: false,
+      });
+      Home.handleAxiosError(error);
+    }
   };
 
   // Append the next page of the previous submissions. The list's length is
@@ -3095,7 +3133,11 @@ class Home extends React.Component {
         }),
         () => {
           this.savePersistentStateToCookie();
-          this.loadPreviousSubmissions();
+          // Only load previous submissions when the user opted into loading
+          // them (the checkbox), or when they expand the list.
+          if (this.state.isLoadPreviousSubmissionsEnabled) {
+            this.loadPreviousSubmissions();
+          }
           // Now that the user has logged in, request geolocation
           // permission in a trusted context.
           this.geolocateAndSetCoords();
@@ -3129,7 +3171,11 @@ class Home extends React.Component {
             await axios.post('/saveUser', this.profileFields());
             this.setState({ isUserInfoSaving: false, isAuthModalOpen: false });
             this.savePersistentStateToCookie();
-            this.loadPreviousSubmissions();
+            // Only load previous submissions when the user opted into loading
+            // them (the checkbox), or when they expand the list.
+            if (this.state.isLoadPreviousSubmissionsEnabled) {
+              this.loadPreviousSubmissions();
+            }
             // Now that the user has signed up (and is logged in),
             // request geolocation permission in a trusted context.
             this.geolocateAndSetCoords();
@@ -3174,6 +3220,10 @@ class Home extends React.Component {
   };
 
   clearAuthState = (extraState = {}) => {
+    // Invalidate any cached-submissions read that is still in flight, so it
+    // cannot repopulate the list after the account it belonged to logged out.
+    this.previousSubmissionsCacheRequestId =
+      (this.previousSubmissionsCacheRequestId || 0) + 1;
     this.setState(
       {
         email: '',
@@ -3189,6 +3239,7 @@ class Home extends React.Component {
         submissions: [],
         isEditProfileOpen: false,
         isPreferencesOpen: false,
+        isPreviousSubmissionsLoading: false,
         hasLoadedPreviousSubmissions: false,
         isLoadingAllPreviousSubmissions: false,
         previousSubmissionsTotal: null,

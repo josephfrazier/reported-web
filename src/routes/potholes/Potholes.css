@@ -330,6 +330,28 @@
   overscroll-behavior: contain;
 }
 
+.job-list-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.job-list-header h2 {
+  margin: 0;
+}
+
+.job-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #444;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
 .job {
   border-left: 4px solid #1f6feb;
   padding: 12px 16px;

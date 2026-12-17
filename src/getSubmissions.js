@@ -11,7 +11,7 @@ export const parseSinceParam = value => {
   if (value === undefined) {
     return null;
   }
-  if (typeof value !== 'string' || value.trim() === '') {
+  if (typeof value !== 'string') {
     throw new Error(INVALID_SINCE_MESSAGE);
   }
   const date = new Date(value);

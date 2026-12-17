@@ -1,7 +1,10 @@
+import '../../testUtils/fakeIndexedDb.js';
 import {
-  MAX_CACHED_SUBMISSIONS,
-  MAX_CACHE_LENGTH,
-  STORAGE_KEY,
+  CACHE_VERSION,
+  DB_NAME,
+  DB_VERSION,
+  RECORD_KEY,
+  STORE_NAME,
   addCachedSubmission,
   clearCachedSubmissions,
   readCachedSubmissions,
@@ -9,169 +12,268 @@ import {
   writeCachedSubmissions,
 } from './submissionsCache.js';
 
+const LEGACY_STORAGE_KEY = 'reportedWebSubmissionsCache';
+
 const makeSubmissions = count =>
   Array.from({ length: count }, (_, i) => ({
     objectId: `submission-${i}`,
     timeofreport: i,
   }));
 
-beforeEach(() => {
+const openRawDb = () =>
+  new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: 'key' });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+
+// Load a fresh copy of the module so it sees the IndexedDB state a test set
+// up before its first open, rather than the connection cached above.
+const loadFreshCacheModule = () => {
+  let cache;
+  jest.isolateModules(() => {
+    // eslint-disable-next-line global-require -- fresh copy for this test.
+    cache = require('./submissionsCache.js');
+  });
+  return cache;
+};
+
+const putRawRecord = async record => {
+  const db = await openRawDb();
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE_NAME, 'readwrite');
+    transaction.objectStore(STORE_NAME).put(record);
+    transaction.addEventListener('complete', () => resolve());
+    transaction.addEventListener('error', () => reject(transaction.error));
+    transaction.addEventListener('abort', () => reject(transaction.error));
+  });
+  db.close();
+};
+
+beforeEach(async () => {
   localStorage.clear();
+  await clearCachedSubmissions();
 });
 
-// The tests below stub Storage.prototype to simulate a full or unavailable
-// localStorage. Without this, those stubs would leak into every later test in
-// the file (Jest doesn't restore mocks by default), silently turning their
-// writes into no-ops.
 afterEach(() => {
   jest.restoreAllMocks();
 });
 
 describe('submissionsCache', () => {
-  test('returns null when nothing is cached', () => {
-    expect(readCachedSubmissions()).toBeNull();
+  test('returns null when nothing is cached', async () => {
+    expect(await readCachedSubmissions()).toBeNull();
   });
 
-  test('round-trips submissions newest-first', () => {
+  test('round-trips submissions newest-first', async () => {
     const submissions = makeSubmissions(3);
-    writeCachedSubmissions(submissions);
-    expect(readCachedSubmissions()).toEqual(submissions);
+    await writeCachedSubmissions(submissions);
+    expect(await readCachedSubmissions()).toEqual(submissions);
   });
 
-  test('only caches the most recent submissions when there are many', () => {
-    const submissions = makeSubmissions(MAX_CACHED_SUBMISSIONS * 2);
-    writeCachedSubmissions(submissions);
-    expect(readCachedSubmissions()).toEqual(
-      submissions.slice(0, MAX_CACHED_SUBMISSIONS),
-    );
+  test('caches the whole list, beyond the old 200-submission cap', async () => {
+    const submissions = makeSubmissions(500);
+    await writeCachedSubmissions(submissions);
+    expect(await readCachedSubmissions()).toEqual(submissions);
   });
 
-  test('only caches submissions that fit in the size budget', () => {
+  test('caches submissions larger than the old localStorage budget', async () => {
     const submissions = [
-      { objectId: 'newest' },
-      { objectId: 'big', notes: 'x'.repeat(MAX_CACHE_LENGTH) },
-      { objectId: 'oldest' },
+      { objectId: 'big', notes: 'x'.repeat(2 * 1024 * 1024 + 1) },
     ];
-    writeCachedSubmissions(submissions);
-    expect(readCachedSubmissions()).toEqual([{ objectId: 'newest' }]);
+    await writeCachedSubmissions(submissions);
+    expect(await readCachedSubmissions()).toEqual(submissions);
   });
 
-  test('returns null for corrupted cache data', () => {
-    localStorage.setItem(STORAGE_KEY, '{not valid json');
-    expect(readCachedSubmissions()).toBeNull();
-  });
-
-  test('returns null for cache data in an unexpected shape', () => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ version: 1, submissions: {} }),
-    );
-    expect(readCachedSubmissions()).toBeNull();
-  });
-
-  test('returns null for cache data from a future version', () => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ version: 2, submissions: [] }),
-    );
-    expect(readCachedSubmissions()).toBeNull();
-  });
-
-  test('does not throw when localStorage is full', () => {
-    jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('QuotaExceededError');
+  test('returns null for cache data in an unexpected shape', async () => {
+    await putRawRecord({
+      key: RECORD_KEY,
+      version: CACHE_VERSION,
+      submissions: {},
     });
-    expect(() => writeCachedSubmissions(makeSubmissions(3))).not.toThrow();
+    expect(await readCachedSubmissions()).toBeNull();
   });
 
-  test('does not throw when localStorage is unavailable', () => {
-    jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new Error('SecurityError');
+  test('returns null for cache data from a future version', async () => {
+    await putRawRecord({
+      key: RECORD_KEY,
+      version: CACHE_VERSION + 1,
+      submissions: [],
     });
-    expect(readCachedSubmissions()).toBeNull();
+    expect(await readCachedSubmissions()).toBeNull();
   });
 
-  test('clears the cache', () => {
-    writeCachedSubmissions(makeSubmissions(2));
-    clearCachedSubmissions();
-    expect(readCachedSubmissions()).toBeNull();
+  test('does not throw when a write fails, and later writes still work', async () => {
+    await writeCachedSubmissions(makeSubmissions(2));
+    // A function cannot be structured-cloned into IndexedDB.
+    await expect(
+      writeCachedSubmissions([{ objectId: 'bad', fn: () => {} }]),
+    ).resolves.toBeUndefined();
+    expect(await readCachedSubmissions()).toEqual(makeSubmissions(2));
+
+    await writeCachedSubmissions(makeSubmissions(3));
+    expect(await readCachedSubmissions()).toEqual(makeSubmissions(3));
+  });
+
+  test('returns null when IndexedDB is unavailable', async () => {
+    const originalIndexedDB = global.indexedDB;
+    delete global.indexedDB;
+    const cache = loadFreshCacheModule();
+    try {
+      await expect(cache.readCachedSubmissions()).resolves.toBeNull();
+      await expect(
+        cache.writeCachedSubmissions(makeSubmissions(1)),
+      ).resolves.toBeUndefined();
+      await expect(cache.clearCachedSubmissions()).resolves.toBeUndefined();
+    } finally {
+      global.indexedDB = originalIndexedDB;
+    }
+  });
+
+  test('does not throw when IndexedDB fails to open', async () => {
+    const originalIndexedDB = global.indexedDB;
+    global.indexedDB = {
+      open: () => {
+        const request = {};
+        setTimeout(() => request.onerror(), 0);
+        return request;
+      },
+    };
+    const cache = loadFreshCacheModule();
+    try {
+      await expect(cache.readCachedSubmissions()).resolves.toBeNull();
+      await expect(
+        cache.writeCachedSubmissions(makeSubmissions(1)),
+      ).resolves.toBeUndefined();
+    } finally {
+      global.indexedDB = originalIndexedDB;
+    }
+  });
+
+  test('clears the cache', async () => {
+    await writeCachedSubmissions(makeSubmissions(2));
+    await clearCachedSubmissions();
+    expect(await readCachedSubmissions()).toBeNull();
+  });
+
+  test('removes the legacy localStorage cache on write and clear', async () => {
+    localStorage.setItem(LEGACY_STORAGE_KEY, '{"version":1,"submissions":[]}');
+    await writeCachedSubmissions(makeSubmissions(1));
+    expect(localStorage.getItem(LEGACY_STORAGE_KEY)).toBeNull();
+
+    localStorage.setItem(LEGACY_STORAGE_KEY, '{"version":1,"submissions":[]}');
+    await clearCachedSubmissions();
+    expect(localStorage.getItem(LEGACY_STORAGE_KEY)).toBeNull();
   });
 });
 
 describe('addCachedSubmission', () => {
-  test('caches a submission when nothing was cached yet', () => {
-    addCachedSubmission({ objectId: 'new', timeofreport: 'now' });
-    expect(readCachedSubmissions()).toEqual([
+  test('caches a submission when nothing was cached yet', async () => {
+    await addCachedSubmission({ objectId: 'new', timeofreport: 'now' });
+    expect(await readCachedSubmissions()).toEqual([
       { objectId: 'new', timeofreport: 'now', tasks: [] },
     ]);
   });
 
-  test('adds the new submission at the front of the cached list', () => {
-    writeCachedSubmissions(makeSubmissions(3));
-    addCachedSubmission({ objectId: 'new' });
-    expect(readCachedSubmissions()).toEqual([
+  test('adds the new submission at the front of the cached list', async () => {
+    await writeCachedSubmissions(makeSubmissions(3));
+    await addCachedSubmission({ objectId: 'new' });
+    expect(await readCachedSubmissions()).toEqual([
       { objectId: 'new', tasks: [] },
       ...makeSubmissions(3),
     ]);
   });
 
-  test('keeps the previously cached submissions', () => {
+  test('keeps the previously cached submissions', async () => {
     // The caller's state can be empty (e.g. auto-loading is off), so the
     // existing cache must not be overwritten by the new submission alone.
-    writeCachedSubmissions(makeSubmissions(3));
-    addCachedSubmission({ objectId: 'new' });
-    expect(readCachedSubmissions()).toHaveLength(4);
+    await writeCachedSubmissions(makeSubmissions(3));
+    await addCachedSubmission({ objectId: 'new' });
+    expect(await readCachedSubmissions()).toHaveLength(4);
   });
 
-  test('does not duplicate a submission that is already cached', () => {
-    writeCachedSubmissions(makeSubmissions(3));
-    addCachedSubmission({ objectId: 'submission-1', notes: 'updated' });
-    expect(readCachedSubmissions()).toEqual([
+  test('does not duplicate a submission that is already cached', async () => {
+    await writeCachedSubmissions(makeSubmissions(3));
+    await addCachedSubmission({ objectId: 'submission-1', notes: 'updated' });
+    expect(await readCachedSubmissions()).toEqual([
       { objectId: 'submission-1', notes: 'updated', tasks: [] },
       { objectId: 'submission-0', timeofreport: 0 },
       { objectId: 'submission-2', timeofreport: 2 },
     ]);
   });
 
-  test('keeps the newest submission when the cache is at its count cap', () => {
-    writeCachedSubmissions(makeSubmissions(MAX_CACHED_SUBMISSIONS));
-    addCachedSubmission({ objectId: 'new' });
-    const cached = readCachedSubmissions();
-    expect(cached).toHaveLength(MAX_CACHED_SUBMISSIONS);
-    expect(cached[0]).toEqual({ objectId: 'new', tasks: [] });
-  });
-
-  test('keeps a tasks array the caller already provided', () => {
-    addCachedSubmission({ objectId: 'new', tasks: [{ objectId: 'task-1' }] });
-    expect(readCachedSubmissions()[0].tasks).toEqual([{ objectId: 'task-1' }]);
-  });
-
-  test('does not throw when localStorage is full', () => {
-    jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('QuotaExceededError');
+  test('keeps a tasks array the caller already provided', async () => {
+    await addCachedSubmission({
+      objectId: 'new',
+      tasks: [{ objectId: 'task-1' }],
     });
-    expect(() => addCachedSubmission({ objectId: 'new' })).not.toThrow();
+    expect((await readCachedSubmissions())[0].tasks).toEqual([
+      { objectId: 'task-1' },
+    ]);
+  });
+
+  test('does not throw when IndexedDB is unavailable', async () => {
+    const originalIndexedDB = global.indexedDB;
+    delete global.indexedDB;
+    const cache = loadFreshCacheModule();
+    try {
+      await expect(
+        cache.addCachedSubmission({ objectId: 'new' }),
+      ).resolves.toBeUndefined();
+    } finally {
+      global.indexedDB = originalIndexedDB;
+    }
   });
 });
 
 describe('removeCachedSubmission', () => {
-  test('removes the given submission from the cached list', () => {
-    writeCachedSubmissions(makeSubmissions(3));
-    removeCachedSubmission('submission-1');
-    expect(readCachedSubmissions()).toEqual([
+  test('removes the given submission from the cached list', async () => {
+    await writeCachedSubmissions(makeSubmissions(3));
+    await removeCachedSubmission('submission-1');
+    expect(await readCachedSubmissions()).toEqual([
       makeSubmissions(3)[0],
       makeSubmissions(3)[2],
     ]);
   });
 
-  test('leaves the cache untouched for an unknown objectId', () => {
-    writeCachedSubmissions(makeSubmissions(3));
-    removeCachedSubmission('not-cached');
-    expect(readCachedSubmissions()).toEqual(makeSubmissions(3));
+  test('leaves the cache untouched for an unknown objectId', async () => {
+    await writeCachedSubmissions(makeSubmissions(3));
+    await removeCachedSubmission('not-cached');
+    expect(await readCachedSubmissions()).toEqual(makeSubmissions(3));
   });
 
-  test('does nothing when nothing is cached', () => {
-    removeCachedSubmission('submission-1');
-    expect(readCachedSubmissions()).toBeNull();
+  test('does nothing when nothing is cached', async () => {
+    await removeCachedSubmission('submission-1');
+    expect(await readCachedSubmissions()).toBeNull();
+  });
+});
+
+describe('operation ordering', () => {
+  test('applies queued writes in the order they were requested', async () => {
+    const write = writeCachedSubmissions(makeSubmissions(3));
+    const add = addCachedSubmission({ objectId: 'new' });
+    const remove = removeCachedSubmission('submission-1');
+
+    await Promise.all([write, add, remove]);
+
+    expect(await readCachedSubmissions()).toEqual([
+      { objectId: 'new', tasks: [] },
+      makeSubmissions(3)[0],
+      makeSubmissions(3)[2],
+    ]);
+  });
+
+  test('clears after an earlier write finishes', async () => {
+    const write = writeCachedSubmissions(makeSubmissions(3));
+    const clear = clearCachedSubmissions();
+
+    await Promise.all([write, clear]);
+
+    expect(await readCachedSubmissions()).toBeNull();
   });
 });

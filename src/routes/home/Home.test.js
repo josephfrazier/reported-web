@@ -33,11 +33,17 @@ import NycAddressAutocomplete from '../../components/NycAddressAutocomplete.js';
 import Home from './Home.js';
 import boroughBoundariesFeatureCollection from '../../boroughBoundaries.js';
 import {
+  addCachedSubmission,
   clearCachedSubmissions,
   readCachedSubmissions,
   writeCachedSubmissions,
 } from './submissionsCache.js';
 import { HOME_STATE_COOKIE } from '../../homeStateCookie.js';
+
+const readCachedList = async () => {
+  const cached = await readCachedSubmissions();
+  return cached ? cached.submissions : null;
+};
 
 jest.mock('react-modal', () =>
   Object.assign(({ children, isOpen }) => (isOpen ? children : null), {
@@ -4195,7 +4201,7 @@ describe('Home', () => {
 
     // Let the async IndexedDB read resolve and render the cached list.
     await renderer.act(async () => {
-      await readCachedSubmissions();
+      await readCachedList();
       await new Promise(resolve => setImmediate(resolve));
     });
 
@@ -4211,7 +4217,121 @@ describe('Home', () => {
 
     expect(homeRef.current.state.submissions).toEqual(fresh);
     expect(homeRef.current.state.isPreviousSubmissionsLoading).toBe(false);
-    expect(await readCachedSubmissions()).toEqual(fresh);
+    expect(await readCachedList()).toEqual(fresh);
+
+    tree.unmount();
+    axiosPost.mockRestore();
+  });
+
+  test('requests only rows created after the newest cached row and merges them', async () => {
+    await clearCachedSubmissions();
+    const cached = [
+      {
+        objectId: 'cached-new',
+        timeofreport: '2026-02-01T00:00:00.000Z',
+        createdAt: '2026-02-05T00:00:00.000Z',
+        tasks: [],
+      },
+      {
+        objectId: 'cached-old',
+        timeofreport: '2026-01-01T00:00:00.000Z',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        tasks: [],
+      },
+    ];
+    await writeCachedSubmissions(cached);
+
+    const boundaryRow = {
+      ...cached[0],
+      tasks: [{ objectId: 'task-1' }],
+    };
+    const freshRows = [
+      {
+        objectId: 'fresh-recent',
+        timeofreport: '2026-02-10T00:00:00.000Z',
+        createdAt: '2026-02-10T00:00:00.000Z',
+        tasks: [],
+      },
+      {
+        // Filed in February for a January violation: createdAt is after the
+        // cursor, timeofreport is not.
+        objectId: 'fresh-old-violation',
+        timeofreport: '2026-01-15T00:00:00.000Z',
+        createdAt: '2026-02-10T00:00:00.000Z',
+        tasks: [],
+      },
+      boundaryRow,
+    ];
+    const axiosPost = jest
+      .spyOn(axios, 'post')
+      .mockResolvedValue({ data: { submissions: freshRows } });
+
+    const homeRef = React.createRef();
+    const tree = renderHome({
+      initialState: { email: 'test@example.com', loginSuccessful: true },
+      homeRef,
+    });
+
+    await renderer.act(async () => {
+      await homeRef.current.loadPreviousSubmissions();
+    });
+
+    const call = axiosPost.mock.calls.find(([url]) => url === '/submissions');
+    expect(call[0]).toBe('/submissions');
+    expect(call[1]).toBeUndefined();
+    expect(call[2]).toEqual({
+      params: { since: '2026-02-05T00:00:00.000Z' },
+    });
+
+    const merged = [freshRows[0], boundaryRow, freshRows[1], cached[1]];
+    expect(homeRef.current.state.submissions).toEqual(merged);
+    expect(await readCachedList()).toEqual(merged);
+
+    tree.unmount();
+    axiosPost.mockRestore();
+  });
+
+  test('fetches the full list when the cache is incomplete', async () => {
+    await clearCachedSubmissions();
+    await addCachedSubmission({
+      objectId: 'locally-added',
+      timeofreport: '2026-02-05T00:00:00.000Z',
+      createdAt: '2026-02-05T00:00:00.000Z',
+    });
+    const serverSubmissions = [
+      {
+        objectId: 'server-old',
+        timeofreport: '2026-01-01T00:00:00.000Z',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        tasks: [],
+      },
+      {
+        objectId: 'locally-added',
+        timeofreport: '2026-02-05T00:00:00.000Z',
+        createdAt: '2026-02-05T00:00:00.000Z',
+        tasks: [],
+      },
+    ];
+    const axiosPost = jest
+      .spyOn(axios, 'post')
+      .mockResolvedValue({ data: { submissions: serverSubmissions } });
+
+    const homeRef = React.createRef();
+    const tree = renderHome({
+      initialState: { email: 'test@example.com', loginSuccessful: true },
+      homeRef,
+    });
+
+    await renderer.act(async () => {
+      await homeRef.current.loadPreviousSubmissions();
+    });
+
+    const call = axiosPost.mock.calls.find(([url]) => url === '/submissions');
+    expect(call[0]).toBe('/submissions');
+    expect(call[1]).toBeUndefined();
+    expect(call[2]).toBeUndefined();
+    expect(homeRef.current.state.submissions).toEqual(serverSubmissions);
+    expect(await readCachedList()).toEqual(serverSubmissions);
 
     tree.unmount();
     axiosPost.mockRestore();
@@ -4251,9 +4371,7 @@ describe('Home', () => {
     // The cache must lose it too, or it would reappear on the next page load
     // until the background fetch replaces the cached list. Reading the cache
     // queues behind the pending write, so it sees the removal.
-    expect(await readCachedSubmissions()).toEqual([
-      { objectId: 'kept-submission' },
-    ]);
+    expect(await readCachedList()).toEqual([{ objectId: 'kept-submission' }]);
     expect(homeRef.current.state.submissions).toEqual([
       { objectId: 'kept-submission' },
     ]);
@@ -5138,7 +5256,7 @@ describe('Home', () => {
       const { submit, cleanup } = await renderWithFiles({ files: [photo] });
       await submit();
 
-      expect(await readCachedSubmissions()).toEqual([
+      expect(await readCachedList()).toEqual([
         {
           objectId: 'objectId123',
           timeofreport: '2020-01-01T00:00:00.000Z',
@@ -5159,9 +5277,10 @@ describe('Home', () => {
       const { submit, cleanup } = await renderWithFiles({ files: [photo] });
       await submit();
 
-      expect(
-        (await readCachedSubmissions()).map(({ objectId }) => objectId),
-      ).toEqual(['objectId123', 'olderSubmission']);
+      expect((await readCachedList()).map(({ objectId }) => objectId)).toEqual([
+        'objectId123',
+        'olderSubmission',
+      ]);
 
       cleanup();
     });
@@ -5178,7 +5297,7 @@ describe('Home', () => {
 
       await submit();
 
-      expect(await readCachedSubmissions()).toBeNull();
+      expect(await readCachedList()).toBeNull();
 
       cleanup();
     });
@@ -5223,6 +5342,7 @@ describe('Home', () => {
   });
 
   test('asks for the previous submissions without posting anything', async () => {
+    await clearCachedSubmissions();
     const axiosPost = jest
       .spyOn(axios, 'post')
       .mockResolvedValue({ data: { submissions: [] } });
@@ -5249,6 +5369,8 @@ describe('Home', () => {
     // part: with a plate picked off a photo in that state, the server's multer
     // refused the request outright and the previous submissions never loaded.
     expect(call[1]).toBeUndefined();
+    // No cache, so there is no `since` cursor either.
+    expect(call[2]).toBeUndefined();
 
     tree.unmount();
     axiosPost.mockRestore();
@@ -5592,7 +5714,7 @@ describe('Home', () => {
 
       await renderer.act(async () => {
         await homeRef.current.handleLogIn();
-        await readCachedSubmissions();
+        await readCachedList();
         await new Promise(resolve => setImmediate(resolve));
       });
 
@@ -5690,7 +5812,7 @@ describe('Home', () => {
 
       await renderer.act(async () => {
         await homeRef.current.handleLogIn();
-        await readCachedSubmissions();
+        await readCachedList();
         await new Promise(resolve => setImmediate(resolve));
       });
 

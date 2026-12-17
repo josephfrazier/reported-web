@@ -5,8 +5,14 @@ import getSubmissions from './getSubmissions.js';
 // getSubmissions() plus the tasks join the /submissions route performs, so
 // each submission comes back with its TLC/NYPD task records attached.
 // Extracted from server.js so the response shape has real-Parse coverage.
-export default async function getSubmissionsWithTasks({ authenticate }) {
-  const results = await getSubmissions({ authenticate });
+export default async function getSubmissionsWithTasks({ authenticate, since }) {
+  const results = await getSubmissions({ authenticate, since });
+
+  // An incremental request with no new rows is common; don't issue the task
+  // query for an empty pointer list.
+  if (results.length === 0) {
+    return [];
+  }
 
   const Task = Parse.Object.extend('tasks');
   const Submission = Parse.Object.extend('submission');

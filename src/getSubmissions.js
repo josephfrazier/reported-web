@@ -7,21 +7,21 @@ import accountIdentifiers from './accountIdentifiers.js';
 // once (see the /submissions route).
 const SUBMISSIONS_PAGE_SIZE = 100;
 
-const INVALID_SINCE_MESSAGE =
-  'Query parameter "since" must be an ISO 8601 timestamp.';
+const INVALID_CREATED_AT_AFTER_MESSAGE =
+  'Query parameter "createdAtAfter" must be an ISO 8601 timestamp.';
 
-// Parse the optional `since` cursor the client sends with a cached list: the
-// newest `createdAt` it already has.
-export const parseSinceParam = value => {
+// Parse the optional `createdAtAfter` cursor the client sends with a cached
+// list: the newest `createdAt` it already has.
+export const parseCreatedAtAfterParam = value => {
   if (value === undefined) {
     return null;
   }
   if (typeof value !== 'string') {
-    throw new Error(INVALID_SINCE_MESSAGE);
+    throw new Error(INVALID_CREATED_AT_AFTER_MESSAGE);
   }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
-    throw new Error(INVALID_SINCE_MESSAGE);
+    throw new Error(INVALID_CREATED_AT_AFTER_MESSAGE);
   }
   return date;
 };
@@ -85,7 +85,12 @@ function submissionsOlderThan({ timeofreport, createdAt }) {
 // Resolves to `{ results, total }`: one page of the reporter's submissions and
 // how many there are in all, so the list can tell whether another page exists
 // without fetching the whole history.
-const getSubmissions = ({ authenticate, since = null, olderThan, limit }) =>
+const getSubmissions = ({
+  authenticate,
+  createdAtAfter = null,
+  olderThan,
+  limit,
+}) =>
   authenticate().then(({ user }) => {
     const pageQuery = olderThan
       ? Parse.Query.and(submissionsQuery(user), submissionsOlderThan(olderThan))
@@ -93,8 +98,8 @@ const getSubmissions = ({ authenticate, since = null, olderThan, limit }) =>
     // Incremental sync: only rows created since the cached list's newest row.
     // This uses createdAt rather than timeofreport because a report can be
     // submitted much later than the violation it describes.
-    if (since) {
-      pageQuery.greaterThanOrEqualTo('createdAt', since);
+    if (createdAtAfter) {
+      pageQuery.greaterThanOrEqualTo('createdAt', createdAtAfter);
     }
     // Ordinary requests return one page; an incremental sync asks for every
     // row created since the cache's cursor in one response, because the client
@@ -102,7 +107,9 @@ const getSubmissions = ({ authenticate, since = null, olderThan, limit }) =>
     pageQuery.descending(['timeofreport', 'createdAt']);
     pageQuery.limit(
       limit ??
-        (since && !olderThan ? Number.MAX_SAFE_INTEGER : SUBMISSIONS_PAGE_SIZE),
+        (createdAtAfter && !olderThan
+          ? Number.MAX_SAFE_INTEGER
+          : SUBMISSIONS_PAGE_SIZE),
     );
     // Submissions' ACLs name only the Parse user that created them, and the
     // mobile clients create a separate user for the same reporter (see the

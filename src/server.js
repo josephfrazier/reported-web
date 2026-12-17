@@ -26,7 +26,7 @@ import { geosearch } from './geoclient.js';
 import getVehicleType from './getVehicleType.js';
 import srlookup from './srlookup.js';
 import getSubmissionsWithTasks from './getSubmissionsWithTasks.js';
-import { parseSinceParam } from './getSubmissions.js';
+import { parseCreatedAtAfterParam } from './getSubmissions.js';
 import submissionsCsv from './submissionsCsv.js';
 import getPublicSubmission from './getPublicSubmission.js';
 import getSubmissionsInPolygon, {
@@ -385,11 +385,12 @@ app.use('/submissions/all', (req, res) => {
 // fixed in getSubmissions.js and the client sends the sort keys of the last
 // row it holds as `olderThan`, so rows inserted or deleted between pages
 // cannot shift the boundary. A missing or malformed cursor means the first
-// page. A complete cache asks only for rows created since its cursor (`since`).
+// page. A complete cache asks only for rows created since its cursor
+// (`createdAtAfter`).
 app.use('/submissions', (req, res) => {
-  let since;
+  let createdAtAfter;
   try {
-    since = parseSinceParam(req.query.since);
+    createdAtAfter = parseCreatedAtAfterParam(req.query.createdAtAfter);
   } catch (e) {
     res.status(400).json({ error: e.message });
     return;
@@ -406,7 +407,7 @@ app.use('/submissions', (req, res) => {
       : undefined;
   getSubmissionsWithTasks({
     authenticate: authenticateRequest(req, res),
-    since,
+    createdAtAfter,
     olderThan,
   })
     .then(({ submissions, total }) => {

@@ -11,10 +11,11 @@ const timestamp = value => {
   return Number.isNaN(ms) ? null : ms;
 };
 
-// The newest `createdAt` in a cached list, used as the inclusive `since`
-// cursor for the next incremental request. Returns null when the list is empty
-// or any row lacks a usable `createdAt`, so the caller fetches the full list
-// instead of risking rows it cannot place before the cursor.
+// The newest `createdAt` in a cached list, used as the inclusive
+// `createdAtAfter` cursor for the next incremental request. Returns null when
+// the list is empty or any row lacks a usable `createdAt`, so the caller
+// fetches the full list instead of risking rows it cannot place before the
+// cursor.
 export const newestCreatedAt = submissions => {
   let newestMs = null;
   for (const submission of submissions) {

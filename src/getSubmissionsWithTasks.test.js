@@ -160,7 +160,7 @@ describe('getSubmissionsWithTasks', () => {
     expect(page).toEqual({ submissions: [], total: 2 });
   });
 
-  test('joins tasks for rows returned by a since query', async () => {
+  test('joins tasks for rows returned by a createdAtAfter query', async () => {
     await new Promise(resolve => setTimeout(resolve, 10));
     const Submission = Parse.Object.extend('submission');
     const newer = new Submission();
@@ -177,7 +177,7 @@ describe('getSubmissionsWithTasks', () => {
 
     const { submissions } = await getSubmissionsWithTasks({
       authenticate,
-      since: newer.createdAt,
+      createdAtAfter: newer.createdAt,
     });
 
     expect(submissions).toHaveLength(1);
@@ -193,10 +193,10 @@ describe('getSubmissionsWithTasks', () => {
     });
   });
 
-  test('returns an empty list when no rows are newer than since', async () => {
+  test('returns an empty list when no rows are newer than createdAtAfter', async () => {
     const page = await getSubmissionsWithTasks({
       authenticate,
-      since: new Date(Date.now() + 60_000),
+      createdAtAfter: new Date(Date.now() + 60_000),
     });
 
     // The count is still the account's whole history.

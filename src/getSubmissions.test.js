@@ -8,7 +8,7 @@
  */
 
 import Parse from 'parse/node';
-import getSubmissions, { parseSinceParam } from './getSubmissions.js';
+import getSubmissions, { parseCreatedAtAfterParam } from './getSubmissions.js';
 import startRealParseServer from './testUtils/realParseServer.js';
 
 jest.setTimeout(30000);
@@ -195,7 +195,7 @@ describe('getSubmissions', () => {
     expect(total).toBe(1);
   });
 
-  test('returns only submissions created at or after since', async () => {
+  test('returns only submissions created at or after createdAtAfter', async () => {
     // Keep the new row's createdAt strictly later than the rows created in
     // beforeAll, even on a fast server clock.
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -208,29 +208,29 @@ describe('getSubmissions', () => {
 
     const { results } = await getSubmissions({
       authenticate,
-      since: latest.createdAt,
+      createdAtAfter: latest.createdAt,
     });
 
     expect(results.map(result => result.id)).toEqual([latest.id]);
   });
 
-  test('returns no submissions when since is after every row', async () => {
+  test('returns no submissions when createdAtAfter is after every row', async () => {
     const { results } = await getSubmissions({
       authenticate,
-      since: new Date(Date.now() + 60_000),
+      createdAtAfter: new Date(Date.now() + 60_000),
     });
 
     expect(results).toEqual([]);
   });
 });
 
-describe('parseSinceParam', () => {
+describe('parseCreatedAtAfterParam', () => {
   test('returns null when absent', () => {
-    expect(parseSinceParam(undefined)).toBeNull();
+    expect(parseCreatedAtAfterParam(undefined)).toBeNull();
   });
 
   test('parses an ISO timestamp', () => {
-    expect(parseSinceParam('2026-09-03T15:00:00.000Z')).toEqual(
+    expect(parseCreatedAtAfterParam('2026-09-03T15:00:00.000Z')).toEqual(
       new Date('2026-09-03T15:00:00.000Z'),
     );
   });
@@ -238,8 +238,8 @@ describe('parseSinceParam', () => {
   test.each([null, '', '  ', 'not a date', ['2026-09-03']])(
     'rejects invalid value %p',
     value => {
-      expect(() => parseSinceParam(value)).toThrow(
-        'Query parameter "since" must be an ISO 8601 timestamp.',
+      expect(() => parseCreatedAtAfterParam(value)).toThrow(
+        'Query parameter "createdAtAfter" must be an ISO 8601 timestamp.',
       );
     },
   );

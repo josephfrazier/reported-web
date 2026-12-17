@@ -8,7 +8,7 @@ describe('submissionsCsv', () => {
     ]);
 
     expect(csv).toBe(
-      '﻿"objectId"\t"count"\t"note"\t"tasks"\n' +
+      '\uFEFF"objectId"\t"count"\t"note"\t"tasks"\n' +
         '"b"\t"1"\t""\t""\n' +
         '"a"\t""\t"null"\t"[{"id":1}]"',
     );

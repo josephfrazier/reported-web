@@ -2,21 +2,21 @@ import Parse from 'parse/node';
 
 import accountIdentifiers from './accountIdentifiers.js';
 
-const INVALID_SINCE_MESSAGE =
-  'Query parameter "since" must be an ISO 8601 timestamp.';
+const INVALID_CREATED_AT_AFTER_MESSAGE =
+  'Query parameter "createdAtAfter" must be an ISO 8601 timestamp.';
 
-// Parse the optional `since` cursor the client sends with a cached list: the
-// newest `createdAt` it already has.
-export const parseSinceParam = value => {
+// Parse the optional `createdAtAfter` cursor the client sends with a cached
+// list: the newest `createdAt` it already has.
+export const parseCreatedAtAfterParam = value => {
   if (value === undefined) {
     return null;
   }
   if (typeof value !== 'string') {
-    throw new Error(INVALID_SINCE_MESSAGE);
+    throw new Error(INVALID_CREATED_AT_AFTER_MESSAGE);
   }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
-    throw new Error(INVALID_SINCE_MESSAGE);
+    throw new Error(INVALID_CREATED_AT_AFTER_MESSAGE);
   }
   return date;
 };
@@ -24,7 +24,7 @@ export const parseSinceParam = value => {
 // `authenticate` is injected for testability; in production it comes from
 // src/session.js, so the query runs for whoever the request is authenticated
 // as.
-const getSubmissions = ({ authenticate, since = null }) =>
+const getSubmissions = ({ authenticate, createdAtAfter = null }) =>
   authenticate().then(({ user }) => {
     const Submission = Parse.Object.extend('submission');
     // Both of the account's identifiers (username and email) are matched, not
@@ -61,8 +61,8 @@ const getSubmissions = ({ authenticate, since = null }) =>
     // Incremental sync: only rows created since the cached list's newest row.
     // This uses createdAt rather than timeofreport because a report can be
     // submitted much later than the violation it describes.
-    if (since) {
-      query.greaterThanOrEqualTo('createdAt', since);
+    if (createdAtAfter) {
+      query.greaterThanOrEqualTo('createdAt', createdAtAfter);
     }
     // Sort by when the photo was taken (timeofreport), newest first, and break
     // ties by when the submission was created (createdAt), newest first, so a

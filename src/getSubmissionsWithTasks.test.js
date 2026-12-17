@@ -121,7 +121,7 @@ describe('getSubmissionsWithTasks', () => {
     );
   });
 
-  test('joins tasks for rows returned by a since query', async () => {
+  test('joins tasks for rows returned by a createdAtAfter query', async () => {
     await new Promise(resolve => setTimeout(resolve, 10));
     const Submission = Parse.Object.extend('submission');
     const newer = new Submission();
@@ -138,7 +138,7 @@ describe('getSubmissionsWithTasks', () => {
 
     const results = await getSubmissionsWithTasks({
       authenticate,
-      since: newer.createdAt,
+      createdAtAfter: newer.createdAt,
     });
 
     expect(results).toHaveLength(1);
@@ -154,10 +154,10 @@ describe('getSubmissionsWithTasks', () => {
     });
   });
 
-  test('returns an empty list when no rows are newer than since', async () => {
+  test('returns an empty list when no rows are newer than createdAtAfter', async () => {
     const results = await getSubmissionsWithTasks({
       authenticate,
-      since: new Date(Date.now() + 60_000),
+      createdAtAfter: new Date(Date.now() + 60_000),
     });
 
     expect(results).toEqual([]);

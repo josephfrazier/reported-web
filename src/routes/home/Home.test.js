@@ -4280,7 +4280,7 @@ describe('Home', () => {
     expect(call[0]).toBe('/submissions');
     expect(call[1]).toBeUndefined();
     expect(call[2]).toEqual({
-      params: { since: '2026-02-05T00:00:00.000Z' },
+      params: { createdAtAfter: '2026-02-05T00:00:00.000Z' },
     });
 
     const merged = [freshRows[0], boundaryRow, freshRows[1], cached[1]];
@@ -5369,7 +5369,7 @@ describe('Home', () => {
     // part: with a plate picked off a photo in that state, the server's multer
     // refused the request outright and the previous submissions never loaded.
     expect(call[1]).toBeUndefined();
-    // No cache, so there is no `since` cursor either.
+    // No cache, so there is no `createdAtAfter` cursor either.
     expect(call[2]).toBeUndefined();
 
     tree.unmount();

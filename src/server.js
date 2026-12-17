@@ -26,7 +26,7 @@ import { geosearch } from './geoclient.js';
 import getVehicleType from './getVehicleType.js';
 import srlookup from './srlookup.js';
 import getSubmissionsWithTasks from './getSubmissionsWithTasks.js';
-import { parseSinceParam } from './getSubmissions.js';
+import { parseCreatedAtAfterParam } from './getSubmissions.js';
 import getPublicSubmission from './getPublicSubmission.js';
 import getSubmissionsInPolygon, {
   parseDateRange,
@@ -366,9 +366,9 @@ installPotholesApi(app, {
 });
 
 app.use('/submissions', (req, res) => {
-  let since;
+  let createdAtAfter;
   try {
-    since = parseSinceParam(req.query.since);
+    createdAtAfter = parseCreatedAtAfterParam(req.query.createdAtAfter);
   } catch (e) {
     res.status(400).json({ error: e.message });
     return;
@@ -376,7 +376,7 @@ app.use('/submissions', (req, res) => {
 
   getSubmissionsWithTasks({
     authenticate: authenticateRequest(req, res),
-    since,
+    createdAtAfter,
   })
     .then(submissions => {
       res.json({ submissions });

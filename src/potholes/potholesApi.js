@@ -13,6 +13,7 @@ import {
 
 const MAX_JOB_BODY_BYTES = 200 * 1000; // the fields + photo descriptors only
 const ATTACHMENT_ID_RE = /^[0-9a-f]{64}$/;
+const DEFECT_ID_RE = /^[A-Za-z0-9-]{4,32}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const BOROUGHS = new Set(Object.keys(BOROUGH_NAMES).map(Number));
@@ -182,6 +183,7 @@ const validateAttachments = async attachments => {
  *
  * Everything is injected so the handlers can be tested against a bare app:
  * `authenticateRequest` is the session adapter, `queue` is the job queue,
+ * `lookupDefectStatus` reads a defect's DOT status, and
  * `handlePromiseRejection` is the server's error responder.
  */
 export default function installPotholesApi(
@@ -191,6 +193,7 @@ export default function installPotholesApi(
     enabled,
     authenticateRequest,
     handlePromiseRejection,
+    lookupDefectStatus,
     unlimitedEmails = [],
   },
 ) {
@@ -313,6 +316,27 @@ export default function installPotholesApi(
       }
       res.set('Cache-Control', 'no-store');
       res.type('png').send(screenshot);
+    } catch (error) {
+      handlePromiseRejection(res)(error);
+    }
+  });
+
+  app.get('/api/potholes/defects/:defectId/status', async (req, res) => {
+    if (!enabled) {
+      notFound(res);
+      return;
+    }
+    try {
+      await authenticateRequest(req, res)();
+      const defectId = String(req.params.defectId || '').trim();
+      if (!DEFECT_ID_RE.test(defectId)) {
+        throw httpError(400, 'That defect ID is not valid.');
+      }
+      const status = await lookupDefectStatus(defectId);
+      if (!status) {
+        throw httpError(404, 'DOT has no record for that defect ID.');
+      }
+      res.json(status);
     } catch (error) {
       handlePromiseRejection(res)(error);
     }

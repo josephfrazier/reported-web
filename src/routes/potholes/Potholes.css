@@ -352,6 +352,23 @@
   cursor: pointer;
 }
 
+.job-status {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  margin: 6px 0;
+  font-size: 0.9rem;
+}
+
+.job-status dt {
+  color: #555;
+  font-weight: 500;
+}
+
+.job-status dd {
+  margin: 0;
+}
+
 .job {
   border-left: 4px solid #1f6feb;
   padding: 12px 16px;

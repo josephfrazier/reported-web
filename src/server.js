@@ -69,6 +69,7 @@ import { relayEnvelope } from './sentryTunnel.js';
 import requestLogging from './requestLogging.js';
 import createJobQueue from './potholes/jobQueue.js';
 import installPotholesApi from './potholes/potholesApi.js';
+import fetchCheckStatus from './potholes/checkStatus.js';
 import submitPothole from './potholes/submitPothole.js';
 
 // `process.env.BUILD_COMMIT` is not a config var: the build replaces it with
@@ -362,6 +363,7 @@ installPotholesApi(app, {
   enabled: enablePotholes,
   authenticateRequest,
   handlePromiseRejection,
+  lookupDefectStatus: fetchCheckStatus,
   unlimitedEmails: potholesUnlimitedEmails,
 });
 

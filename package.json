@@ -86,7 +86,7 @@
     "recompose": "^0.26.0",
     "serialize-javascript": "^7.1.4",
     "sharp": "^0.35.5",
-    "source-map-support": "^0.5.9",
+    "source-map-support": "^0.5.21",
     "universal-router": "^6.0.0",
     "video-extensions": "^2.0.0",
     "whatwg-fetch": "^3.6.20",

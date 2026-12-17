@@ -325,6 +325,68 @@ JobPhotos.defaultProps = {
   userId: null,
 };
 
+// DOT's CheckStatus page has no CORS headers and is an ASP.NET postback
+// form, so the server looks the status up and this only displays it.
+class DefectStatus extends React.Component {
+  constructor(props) {
+    super(props);
+    this.mounted = false;
+    this.state = { details: null, error: null };
+  }
+
+  componentDidMount() {
+    this.mounted = true;
+    this.load();
+  }
+
+  componentWillUnmount() {
+    this.mounted = false;
+  }
+
+  load = async () => {
+    const { defectId } = this.props;
+    try {
+      const { data } = await axios.get(
+        `/api/potholes/defects/${encodeURIComponent(defectId)}/status`,
+      );
+      if (this.mounted) {
+        this.setState({ details: data, error: null });
+      }
+    } catch (error) {
+      if (this.mounted) {
+        this.setState({ details: null, error: errorMessage(error) });
+      }
+      if (error.response?.status !== 404) {
+        console.error({ feature: 'potholes', error });
+      }
+    }
+  };
+
+  render() {
+    const { details, error } = this.state;
+    if (details) {
+      return (
+        <dl className={s['job-status']}>
+          <dt>Type:</dt>
+          <dd>{details.type || '—'}</dd>
+          <dt>Status:</dt>
+          <dd>{details.status || '—'}</dd>
+          <dt>Action Taken:</dt>
+          <dd>{details.actionTaken || '—'}</dd>
+        </dl>
+      );
+    }
+    if (error) {
+      return <p className={s.hint}>{error}</p>;
+    }
+    return null;
+  }
+}
+
+DefectStatus.propTypes = {
+  defectId: PropTypes.string.isRequired,
+};
+
 class Potholes extends React.Component {
   static propTypes = {
     commitHash: PropTypes.string,
@@ -1117,6 +1179,7 @@ class Potholes extends React.Component {
             <p>
               Defect ID: <strong>{job.defectId}</strong>
             </p>
+            <DefectStatus defectId={job.defectId} />
             <p>
               <a
                 href={job.checkStatusUrl || CHECK_STATUS_URL}
@@ -1164,6 +1227,7 @@ class Potholes extends React.Component {
                 Defect ID: <strong>{job.defectId}</strong>
               </p>
             )}
+            {job.defectId && <DefectStatus defectId={job.defectId} />}
             <p>
               <a
                 href={job.checkStatusUrl || CHECK_STATUS_URL}
@@ -1625,6 +1689,6 @@ class Potholes extends React.Component {
   }
 }
 
-export { isFailedReport };
+export { DefectStatus, isFailedReport };
 
 export default withStyles(maplibreStyles, s)(Potholes);

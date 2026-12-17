@@ -1,7 +1,8 @@
 import React from 'react';
 import ReactDOMServer from 'react-dom/server';
 import ShallowRenderer from 'react-test-renderer/shallow';
-import Potholes, { isFailedReport } from './Potholes.js';
+import axios from 'axios';
+import Potholes, { DefectStatus, isFailedReport } from './Potholes.js';
 
 const PotholesWithoutStyle = Potholes.ComposedComponent;
 
@@ -177,5 +178,58 @@ describe('failed report filtering', () => {
 
     const html = ReactDOMServer.renderToStaticMarkup(instance.renderReports());
     expect(html).not.toContain('Hide failed reports');
+  });
+});
+
+describe('DefectStatus', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const renderDefectStatus = defectId => {
+    const renderer = new ShallowRenderer();
+    renderer.render(<DefectStatus defectId={defectId} />);
+    const instance = renderer.getMountedInstance();
+    instance.mounted = true;
+    return instance;
+  };
+
+  test('loads and shows the DOT type, status, and action taken', async () => {
+    const get = jest.spyOn(axios, 'get').mockResolvedValueOnce({
+      data: {
+        type: 'POTHOLE',
+        status: 'OPEN',
+        actionTaken: 'REPAIR SCHEDULED',
+      },
+    });
+    const instance = renderDefectStatus('DM1234567890');
+
+    await instance.load();
+
+    expect(get).toHaveBeenCalledWith(
+      '/api/potholes/defects/DM1234567890/status',
+    );
+    const html = ReactDOMServer.renderToStaticMarkup(instance.render());
+    expect(html).toContain('Type:');
+    expect(html).toContain('POTHOLE');
+    expect(html).toContain('Status:');
+    expect(html).toContain('OPEN');
+    expect(html).toContain('Action Taken:');
+    expect(html).toContain('REPAIR SCHEDULED');
+  });
+
+  test('shows the API message when DOT has no record yet', async () => {
+    jest.spyOn(axios, 'get').mockRejectedValueOnce({
+      response: {
+        status: 404,
+        data: { error: { message: 'DOT has no record for that defect ID.' } },
+      },
+    });
+    const instance = renderDefectStatus('DM0000000000');
+
+    await instance.load();
+
+    const html = ReactDOMServer.renderToStaticMarkup(instance.render());
+    expect(html).toContain('DOT has no record for that defect ID.');
   });
 });

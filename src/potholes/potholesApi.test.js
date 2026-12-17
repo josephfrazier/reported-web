@@ -54,6 +54,11 @@ const startApp = async ({
   queue = makeQueue(),
   unlimitedEmails = [],
   auth,
+  lookupDefectStatus = jest.fn(async () => ({
+    type: 'POTHOLE',
+    status: 'OPEN',
+    actionTaken: 'REPAIR SCHEDULED',
+  })),
 } = {}) => {
   const app = express();
   app.use(express.json());
@@ -62,13 +67,14 @@ const startApp = async ({
     enabled,
     authenticateRequest: auth || (() => async () => ({ user })),
     handlePromiseRejection,
+    lookupDefectStatus,
     unlimitedEmails,
   });
   const server = app.listen(0);
   await new Promise(resolve => server.once('listening', resolve));
   servers.push(server);
   const { port } = server.address();
-  return { base: `http://127.0.0.1:${port}`, queue, user };
+  return { base: `http://127.0.0.1:${port}`, queue, user, lookupDefectStatus };
 };
 
 const postJob = (base, body) =>
@@ -129,6 +135,9 @@ describe('potholes API', () => {
 
     expect((await fetch(`${base}/api/potholes/session`)).status).toBe(404);
     expect((await fetch(`${base}/api/potholes/jobs/active`)).status).toBe(404);
+    expect(
+      (await fetch(`${base}/api/potholes/defects/DM1234567890/status`)).status,
+    ).toBe(404);
     expect((await postJob(base, validBody())).status).toBe(404);
   });
 
@@ -295,6 +304,43 @@ describe('potholes API', () => {
     expect((await fetch(`${other.base}/api/potholes/jobs/job-1`)).status).toBe(
       404,
     );
+  });
+
+  test('returns the DOT status for a defect ID', async () => {
+    const { base, lookupDefectStatus } = await startApp();
+
+    const response = await fetch(
+      `${base}/api/potholes/defects/DM1234567890/status`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      type: 'POTHOLE',
+      status: 'OPEN',
+      actionTaken: 'REPAIR SCHEDULED',
+    });
+    expect(lookupDefectStatus).toHaveBeenCalledWith('DM1234567890');
+  });
+
+  test('rejects a malformed defect ID without asking DOT', async () => {
+    const { base, lookupDefectStatus } = await startApp();
+
+    const response = await fetch(`${base}/api/potholes/defects/bad!/status`);
+
+    expect(response.status).toBe(400);
+    expect(lookupDefectStatus).not.toHaveBeenCalled();
+  });
+
+  test('returns 404 when DOT has no record for the defect ID', async () => {
+    const lookupDefectStatus = jest.fn(async () => null);
+    const { base } = await startApp({ lookupDefectStatus });
+
+    const response = await fetch(
+      `${base}/api/potholes/defects/DM0000000000/status`,
+    );
+
+    expect(response.status).toBe(404);
+    expect((await response.json()).error.message).toMatch(/no record/i);
   });
 
   test('serves a screenshot only to its owner', async () => {

@@ -32,6 +32,7 @@ import NycAddressAutocomplete from '../../components/NycAddressAutocomplete.js';
 import Home from './Home.js';
 import boroughBoundariesFeatureCollection from '../../boroughBoundaries.js';
 import {
+  clearCachedSubmissions,
   readCachedSubmissions,
   writeCachedSubmissions,
 } from './submissionsCache.js';
@@ -5505,6 +5506,148 @@ describe('Home', () => {
       expect(homeRef.current.state.can_be_shared_publicly).toBe(false);
       expect(homeRef.current.state.withhold_contact_info_from_nypd).toBe(true);
       expect(homeRef.current.state.receive_nypd_sr_updates_by_email).toBe(true);
+
+      tree.unmount();
+      axiosPost.mockRestore();
+    });
+
+    test('does not load previous submissions after login by default', async () => {
+      await clearCachedSubmissions();
+      await writeCachedSubmissions([{ objectId: 'cached-1' }]);
+      const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
+        if (url === '/api/logIn') {
+          return Promise.resolve({
+            data: {
+              email: 'test@example.com',
+              FirstName: 'Test',
+              LastName: 'User',
+              Phone: '5551234567',
+              testify: false,
+            },
+          });
+        }
+        return Promise.resolve({ data: { submissions: [] } });
+      });
+      const homeRef = React.createRef();
+
+      const tree = renderHome({
+        homeRef,
+        initialState: {
+          email: 'test@example.com',
+          password: 'test-password',
+          loginSuccessful: false,
+          isLoadPreviousSubmissionsEnabled: false,
+        },
+      });
+
+      await renderer.act(async () => {
+        await homeRef.current.handleLogIn();
+        await readCachedSubmissions();
+        await new Promise(resolve => setImmediate(resolve));
+      });
+
+      expect(
+        axiosPost.mock.calls.filter(([url]) => url === '/submissions'),
+      ).toHaveLength(0);
+      expect(homeRef.current.state.loginSuccessful).toBe(true);
+      expect(homeRef.current.state.submissions).toEqual([]);
+      expect(homeRef.current.state.hasLoadedPreviousSubmissions).toBe(false);
+
+      tree.unmount();
+      axiosPost.mockRestore();
+    });
+
+    test('does not load previous submissions after signup by default', async () => {
+      await clearCachedSubmissions();
+      const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
+        if (url === '/api/logIn') {
+          return Promise.resolve({
+            data: {
+              email: 'test@example.com',
+              FirstName: 'Test',
+              LastName: 'User',
+              Phone: '5551234567',
+              testify: false,
+            },
+          });
+        }
+        return Promise.resolve({ data: {} });
+      });
+      const homeRef = React.createRef();
+
+      const tree = renderHome({
+        homeRef,
+        initialState: {
+          email: 'test@example.com',
+          password: 'test-password',
+          loginSuccessful: false,
+          isLoadPreviousSubmissionsEnabled: false,
+        },
+      });
+
+      await renderer.act(async () => {
+        await homeRef.current.handleSignUp({ preventDefault() {} });
+        await new Promise(resolve => setImmediate(resolve));
+      });
+
+      expect(
+        axiosPost.mock.calls.filter(([url]) => url === '/submissions'),
+      ).toHaveLength(0);
+      expect(homeRef.current.state.loginSuccessful).toBe(true);
+      expect(homeRef.current.state.submissions).toEqual([]);
+      expect(homeRef.current.state.hasLoadedPreviousSubmissions).toBe(false);
+
+      tree.unmount();
+      axiosPost.mockRestore();
+    });
+
+    test('loads previous submissions after login when the preference is enabled', async () => {
+      await clearCachedSubmissions();
+      const fresh = [{ objectId: 'fresh-1' }];
+      const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
+        if (url === '/api/logIn') {
+          return Promise.resolve({
+            data: {
+              email: 'test@example.com',
+              FirstName: 'Test',
+              LastName: 'User',
+              Phone: '5551234567',
+              testify: false,
+            },
+          });
+        }
+        if (url === '/submissions') {
+          return Promise.resolve({ data: { submissions: fresh } });
+        }
+        return Promise.resolve({ data: {} });
+      });
+      const homeRef = React.createRef();
+
+      const tree = renderHome({
+        homeRef,
+        initialState: {
+          email: 'test@example.com',
+          password: 'test-password',
+          loginSuccessful: false,
+          isLoadPreviousSubmissionsEnabled: false,
+        },
+      });
+
+      renderer.act(() => {
+        homeRef.current.setState({ isLoadPreviousSubmissionsEnabled: true });
+      });
+      axiosPost.mockClear();
+
+      await renderer.act(async () => {
+        await homeRef.current.handleLogIn();
+        await readCachedSubmissions();
+        await new Promise(resolve => setImmediate(resolve));
+      });
+
+      expect(
+        axiosPost.mock.calls.filter(([url]) => url === '/submissions'),
+      ).toHaveLength(1);
+      expect(homeRef.current.state.submissions).toEqual(fresh);
 
       tree.unmount();
       axiosPost.mockRestore();

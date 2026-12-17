@@ -6,7 +6,7 @@ import {
   publicSubmissionJson,
 } from './getPublicSubmission.js';
 
-export const POLYGON_RESULT_LIMIT = 10000;
+const POLYGON_RESULT_LIMIT = 10000;
 
 // Parse a `lat,lng;lat,lng;...` polygon query parameter into the [lng, lat]
 // pairs Parse's `withinPolygon` expects.

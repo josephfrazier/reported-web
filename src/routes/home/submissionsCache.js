@@ -4,15 +4,19 @@
  * The cache is written after a successful fetch, and also when a single
  * submission is created or deleted (see addCachedSubmission /
  * removeCachedSubmission), so those changes survive into the next page load.
- * It is always overwritten by the next successful fetch, so a stale entry
- * never wins permanently. The cache exists so that the previous submissions
- * can be shown instantly while the fresh list loads in the background (see
- * Home.loadPreviousSubmissions).
+ * A full fetch replaces it and an incremental fetch merges newer rows into it,
+ * so a stale entry never wins permanently. The cache exists so that the
+ * previous submissions can be shown instantly while the fresh list loads in
+ * the background (see Home.loadPreviousSubmissions).
  *
  * IndexedDB rather than localStorage: some users have thousands of
  * submissions, whose JSON exceeds localStorage's ~5MB per-origin quota.
  * IndexedDB stores the structured list directly, without a JSON stringify /
  * parse on every page load, and has a much larger quota.
+ *
+ * The record also carries the newest `createdAt` from the last server-synced
+ * list (the cursor for asking only for newer rows) and whether the list is
+ * complete, since a locally added submission alone is not the whole list.
  *
  * The cache is not keyed per user: a script that can read it can also call
  * the API, and the browser attaches the session cookie to that request —
@@ -21,6 +25,8 @@
  * which keeps one account's submissions from appearing for another account
  * that logs in later on the same machine.
  */
+
+import { newestCreatedAt } from './submissionsSync.js';
 
 export const DB_NAME = 'reportedWebSubmissionsCache';
 export const DB_VERSION = 1;
@@ -67,7 +73,7 @@ const transactionDone = transaction =>
     transaction.addEventListener('abort', () => reject(transaction.error));
   });
 
-const readFromDb = async db => {
+const readRecordFromDb = async db => {
   const transaction = db.transaction(STORE_NAME, 'readonly');
   const record = await requestResult(
     transaction.objectStore(STORE_NAME).get(RECORD_KEY),
@@ -77,17 +83,25 @@ const readFromDb = async db => {
     record.version === CACHE_VERSION &&
     Array.isArray(record.submissions)
   ) {
-    return record.submissions;
+    return {
+      submissions: record.submissions,
+      // Records written before these fields existed are treated as
+      // incomplete, so the next load fetches the whole list once.
+      complete: record.complete === true,
+      cursor: typeof record.cursor === 'string' ? record.cursor : null,
+    };
   }
   return null;
 };
 
-const writeToDb = async (db, submissions) => {
+const writeToDb = async (db, submissions, { complete, cursor }) => {
   const transaction = db.transaction(STORE_NAME, 'readwrite');
   transaction.objectStore(STORE_NAME).put({
     key: RECORD_KEY,
     version: CACHE_VERSION,
     submissions,
+    complete,
+    cursor,
   });
   await transactionDone(transaction);
 };
@@ -122,7 +136,20 @@ export const readCachedSubmissions = () =>
     if (!db) {
       return null;
     }
-    return readFromDb(db);
+    const record = await readRecordFromDb(db);
+    return record ? record.submissions : null;
+  }).catch(() => null);
+
+// The cached list plus whether it is a complete server list. A submission
+// cached from /submit on its own is not complete, so the next load fetches
+// the full list instead of asking only for rows newer than it.
+export const readCachedSubmissionsForSync = () =>
+  runExclusive(async () => {
+    const db = await openDb();
+    if (!db) {
+      return null;
+    }
+    return readRecordFromDb(db);
   }).catch(() => null);
 
 export const writeCachedSubmissions = submissions =>
@@ -131,7 +158,11 @@ export const writeCachedSubmissions = submissions =>
     if (!db) {
       return;
     }
-    await writeToDb(db, submissions);
+    const newest = newestCreatedAt(submissions);
+    await writeToDb(db, submissions, {
+      complete: true,
+      cursor: newest ? newest.toISOString() : null,
+    });
     removeLegacyLocalStorageCache();
   }).catch(() => {});
 
@@ -146,15 +177,27 @@ export const addCachedSubmission = submission =>
     if (!db) {
       return;
     }
-    const cached = (await readFromDb(db)) || [];
-    await writeToDb(db, [
-      // A brand-new submission has no TLC/NYPD tasks yet, but /submissions
-      // always includes the key, so include it to keep the same shape.
-      { tasks: [], ...submission },
-      ...cached.filter(
-        cachedSubmission => cachedSubmission.objectId !== submission.objectId,
-      ),
-    ]);
+    const record = await readRecordFromDb(db);
+    const cached = record ? record.submissions : [];
+    await writeToDb(
+      db,
+      [
+        // A brand-new submission has no TLC/NYPD tasks yet, but /submissions
+        // always includes the key, so include it to keep the same shape.
+        { tasks: [], ...submission },
+        ...cached.filter(
+          cachedSubmission => cachedSubmission.objectId !== submission.objectId,
+        ),
+      ],
+      // Adding to a complete cache keeps it complete; caching a submission
+      // with no prior list leaves it incomplete. The cursor stays where the
+      // last server sync left it, so newer rows from other devices between
+      // that sync and this submission are still fetched next time.
+      {
+        complete: record ? record.complete : false,
+        cursor: record ? record.cursor : null,
+      },
+    );
     removeLegacyLocalStorageCache();
   }).catch(() => {});
 
@@ -166,11 +209,14 @@ export const removeCachedSubmission = objectId =>
     if (!db) {
       return;
     }
-    const cached = await readFromDb(db);
-    if (cached) {
+    const record = await readRecordFromDb(db);
+    if (record) {
       await writeToDb(
         db,
-        cached.filter(submission => submission.objectId !== objectId),
+        record.submissions.filter(
+          submission => submission.objectId !== objectId,
+        ),
+        { complete: record.complete, cursor: record.cursor },
       );
       removeLegacyLocalStorageCache();
     }

@@ -8,6 +8,7 @@ import {
   addCachedSubmission,
   clearCachedSubmissions,
   readCachedSubmissions,
+  readCachedSubmissionsForSync,
   removeCachedSubmission,
   writeCachedSubmissions,
 } from './submissionsCache.js';
@@ -74,6 +75,47 @@ describe('submissionsCache', () => {
     const submissions = makeSubmissions(3);
     await writeCachedSubmissions(submissions);
     expect(await readCachedSubmissions()).toEqual(submissions);
+  });
+
+  test('marks a written list as complete for sync', async () => {
+    const submissions = makeSubmissions(2);
+    await writeCachedSubmissions(submissions);
+    expect(await readCachedSubmissionsForSync()).toEqual({
+      submissions,
+      complete: true,
+      cursor: null,
+    });
+  });
+
+  test('stores the newest createdAt as the sync cursor', async () => {
+    const submissions = [
+      { objectId: 'a', createdAt: '2026-01-02T00:00:00.000Z' },
+      { objectId: 'b', createdAt: '2026-01-05T00:00:00.000Z' },
+    ];
+    await writeCachedSubmissions(submissions);
+    expect(await readCachedSubmissionsForSync()).toEqual({
+      submissions,
+      complete: true,
+      cursor: '2026-01-05T00:00:00.000Z',
+    });
+  });
+
+  test('treats a record without the complete flag as incomplete', async () => {
+    const submissions = makeSubmissions(1);
+    await putRawRecord({
+      key: RECORD_KEY,
+      version: CACHE_VERSION,
+      submissions,
+    });
+    expect(await readCachedSubmissionsForSync()).toEqual({
+      submissions,
+      complete: false,
+      cursor: null,
+    });
+  });
+
+  test('returns null for sync data when nothing is cached', async () => {
+    expect(await readCachedSubmissionsForSync()).toBeNull();
   });
 
   test('caches the whole list, beyond the old 200-submission cap', async () => {
@@ -178,6 +220,12 @@ describe('addCachedSubmission', () => {
     expect(await readCachedSubmissions()).toEqual([
       { objectId: 'new', timeofreport: 'now', tasks: [] },
     ]);
+    // This is not the whole server list, so sync must fetch the full list.
+    expect(await readCachedSubmissionsForSync()).toEqual({
+      submissions: [{ objectId: 'new', timeofreport: 'now', tasks: [] }],
+      complete: false,
+      cursor: null,
+    });
   });
 
   test('adds the new submission at the front of the cached list', async () => {
@@ -187,6 +235,43 @@ describe('addCachedSubmission', () => {
       { objectId: 'new', tasks: [] },
       ...makeSubmissions(3),
     ]);
+    expect(await readCachedSubmissionsForSync()).toEqual({
+      submissions: [{ objectId: 'new', tasks: [] }, ...makeSubmissions(3)],
+      complete: true,
+      cursor: null,
+    });
+  });
+
+  test('keeps the server cursor when adding a new submission', async () => {
+    const cached = [
+      {
+        objectId: 'old',
+        timeofreport: '2026-01-01T00:00:00.000Z',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        tasks: [],
+      },
+    ];
+    await writeCachedSubmissions(cached);
+    await addCachedSubmission({
+      objectId: 'new',
+      timeofreport: '2026-02-01T00:00:00.000Z',
+      createdAt: '2026-02-01T00:00:00.000Z',
+    });
+    // The cursor stays at the last server sync so rows from other devices
+    // created between that sync and this submission are still fetched.
+    expect(await readCachedSubmissionsForSync()).toEqual({
+      submissions: [
+        {
+          objectId: 'new',
+          timeofreport: '2026-02-01T00:00:00.000Z',
+          createdAt: '2026-02-01T00:00:00.000Z',
+          tasks: [],
+        },
+        cached[0],
+      ],
+      complete: true,
+      cursor: '2026-01-01T00:00:00.000Z',
+    });
   });
 
   test('keeps the previously cached submissions', async () => {
@@ -239,6 +324,11 @@ describe('removeCachedSubmission', () => {
       makeSubmissions(3)[0],
       makeSubmissions(3)[2],
     ]);
+    expect(await readCachedSubmissionsForSync()).toEqual({
+      submissions: [makeSubmissions(3)[0], makeSubmissions(3)[2]],
+      complete: true,
+      cursor: null,
+    });
   });
 
   test('leaves the cache untouched for an unknown objectId', async () => {

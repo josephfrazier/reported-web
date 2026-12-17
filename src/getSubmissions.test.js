@@ -123,7 +123,7 @@ describe('getSubmissions', () => {
     const last = firstPage.results[1];
     const secondPage = await getSubmissions({
       authenticate,
-      after: {
+      olderThan: {
         timeofreport: last.get('timeofreport'),
         createdAt: last.createdAt,
       },
@@ -157,7 +157,7 @@ describe('getSubmissions', () => {
 
     const secondPage = await getSubmissions({
       authenticate,
-      after: {
+      olderThan: {
         timeofreport: last.get('timeofreport'),
         createdAt: last.createdAt,
       },

@@ -128,7 +128,7 @@ describe('getSubmissionsWithTasks', () => {
     });
     const secondPage = await getSubmissionsWithTasks({
       authenticate,
-      after: {
+      olderThan: {
         timeofreport: withTasks.get('timeofreport'),
         createdAt: withTasks.createdAt,
       },
@@ -151,7 +151,7 @@ describe('getSubmissionsWithTasks', () => {
   test('answers a page past the end without asking Parse to join nothing', async () => {
     const page = await getSubmissionsWithTasks({
       authenticate,
-      after: {
+      olderThan: {
         timeofreport: withoutTasks.get('timeofreport'),
         createdAt: withoutTasks.createdAt,
       },

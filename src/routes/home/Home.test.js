@@ -5429,7 +5429,7 @@ describe('Home', () => {
       .mockImplementation((url, body) => {
         if (url === '/submissions') {
           return Promise.resolve({
-            data: body?.after
+            data: body?.olderThan
               ? { submissions: secondPage, total: 2 }
               : { submissions: firstPage, total: 2 },
           });
@@ -5464,7 +5464,7 @@ describe('Home', () => {
     expect(calls.map(([, body]) => body)).toEqual([
       undefined,
       {
-        after: {
+        olderThan: {
           timeofreport: '2026-01-02T00:00:00.000Z',
           createdAt: '2026-01-02T00:00:01.000Z',
         },

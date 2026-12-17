@@ -383,9 +383,9 @@ app.use('/submissions/all', (req, res) => {
 
 // The Previous Submissions list asks for one page at a time. The page size is
 // fixed in getSubmissions.js and the client sends the sort keys of the last
-// row it holds as `after`, so rows inserted or deleted between pages cannot
-// shift the boundary. A missing or malformed cursor means the first page. A
-// complete cache asks only for rows created since its cursor (`since`).
+// row it holds as `olderThan`, so rows inserted or deleted between pages
+// cannot shift the boundary. A missing or malformed cursor means the first
+// page. A complete cache asks only for rows created since its cursor (`since`).
 app.use('/submissions', (req, res) => {
   let since;
   try {
@@ -395,10 +395,10 @@ app.use('/submissions', (req, res) => {
     return;
   }
 
-  const cursor = req.body?.after;
+  const cursor = req.body?.olderThan;
   const timeofreport = new Date(cursor?.timeofreport);
   const createdAt = new Date(cursor?.createdAt);
-  const after =
+  const olderThan =
     cursor &&
     !Number.isNaN(timeofreport.valueOf()) &&
     !Number.isNaN(createdAt.valueOf())
@@ -407,7 +407,7 @@ app.use('/submissions', (req, res) => {
   getSubmissionsWithTasks({
     authenticate: authenticateRequest(req, res),
     since,
-    after,
+    olderThan,
   })
     .then(({ submissions, total }) => {
       res.json({ submissions, total });

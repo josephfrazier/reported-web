@@ -61,8 +61,9 @@ function submissionsQuery(user) {
 // is the two fields the list is ordered by, not an offset: a report filed
 // between two pages cannot shift the boundary, and a deleted row cannot make
 // the next page skip one. Object ids cannot serve as the cursor because they
-// are not the sort key.
-function submissionsAfter({ timeofreport, createdAt }) {
+// are not the sort key. The request calls this `olderThan` because the next
+// page is the rows older than that row in the list's order.
+function submissionsOlderThan({ timeofreport, createdAt }) {
   const Submission = Parse.Object.extend('submission');
   const olderPhoto = new Parse.Query(Submission).lessThan(
     'timeofreport',
@@ -84,10 +85,10 @@ function submissionsAfter({ timeofreport, createdAt }) {
 // Resolves to `{ results, total }`: one page of the reporter's submissions and
 // how many there are in all, so the list can tell whether another page exists
 // without fetching the whole history.
-const getSubmissions = ({ authenticate, since = null, after, limit }) =>
+const getSubmissions = ({ authenticate, since = null, olderThan, limit }) =>
   authenticate().then(({ user }) => {
-    const pageQuery = after
-      ? Parse.Query.and(submissionsQuery(user), submissionsAfter(after))
+    const pageQuery = olderThan
+      ? Parse.Query.and(submissionsQuery(user), submissionsOlderThan(olderThan))
       : submissionsQuery(user);
     // Incremental sync: only rows created since the cached list's newest row.
     // This uses createdAt rather than timeofreport because a report can be
@@ -101,7 +102,7 @@ const getSubmissions = ({ authenticate, since = null, after, limit }) =>
     pageQuery.descending(['timeofreport', 'createdAt']);
     pageQuery.limit(
       limit ??
-        (since && !after ? Number.MAX_SAFE_INTEGER : SUBMISSIONS_PAGE_SIZE),
+        (since && !olderThan ? Number.MAX_SAFE_INTEGER : SUBMISSIONS_PAGE_SIZE),
     );
     // Submissions' ACLs name only the Parse user that created them, and the
     // mobile clients create a separate user for the same reporter (see the

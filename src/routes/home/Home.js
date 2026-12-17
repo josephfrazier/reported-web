@@ -2978,7 +2978,7 @@ class Home extends React.Component {
 
     axios
       .post('/submissions', {
-        after: {
+        olderThan: {
           timeofreport: last.timeofreport,
           createdAt: last.createdAt,
         },

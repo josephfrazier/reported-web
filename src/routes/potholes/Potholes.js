@@ -40,6 +40,9 @@ const TERMINAL_STATUSES = new Set([...TERMINAL_STATUS_LIST, 'interrupted']);
 
 const isTerminal = job => TERMINAL_STATUSES.has(job.status);
 const isActive = job => !isTerminal(job);
+// Finished jobs that did not file a report are failures. Active jobs stay
+// visible so the user can watch them.
+const isFailedReport = job => isTerminal(job) && job.status !== 'done';
 
 // A link to the screenshot endpoint 404s once the queue has dropped the job
 // (a restart, or more than 15 minutes after it finished). Only offer the link
@@ -369,6 +372,7 @@ class Potholes extends React.Component {
       submitNotice: null,
 
       jobs: [],
+      hideFailedReports: false,
     };
     this.mounted = false;
     this.pollTimer = null;
@@ -402,6 +406,10 @@ class Potholes extends React.Component {
   handleChange = event => {
     const { name, value } = event.target;
     this.setState({ [name]: value }, this.persistContact);
+  };
+
+  handleHideFailedReports = event => {
+    this.setState({ hideFailedReports: event.target.checked });
   };
 
   handleDateChange = event => {
@@ -1533,6 +1541,46 @@ class Potholes extends React.Component {
     );
   };
 
+  renderReports = () => {
+    const { jobs, hideFailedReports } = this.state;
+    if (jobs.length === 0) {
+      return null;
+    }
+    const hasFailedReports = jobs.some(isFailedReport);
+    const visibleJobs = hideFailedReports
+      ? jobs.filter(job => !isFailedReport(job))
+      : jobs;
+    return (
+      <section className={s.card}>
+        <div className={s['job-list-header']}>
+          <h2>Your pothole reports</h2>
+          {hasFailedReports && (
+            <label
+              className={s['job-filter']}
+              htmlFor="potholes-hide-failed-reports"
+            >
+              <input
+                id="potholes-hide-failed-reports"
+                type="checkbox"
+                name="hideFailedReports"
+                checked={hideFailedReports}
+                onChange={this.handleHideFailedReports}
+              />
+              Hide failed reports
+            </label>
+          )}
+        </div>
+        {visibleJobs.length > 0 ? (
+          <div className={s['job-list']}>
+            {visibleJobs.map(job => this.renderJob(job))}
+          </div>
+        ) : (
+          <p className={s.hint}>Failed reports are hidden.</p>
+        )}
+      </section>
+    );
+  };
+
   render() {
     const { loggedIn, jobs } = this.state;
     const activeJobs = jobs.filter(isActive);
@@ -1558,14 +1606,7 @@ class Potholes extends React.Component {
           this.renderLogin()
         ) : (
           <>
-            {jobs.length > 0 && (
-              <section className={s.card}>
-                <h2>Your pothole reports</h2>
-                <div className={s['job-list']}>
-                  {jobs.map(job => this.renderJob(job))}
-                </div>
-              </section>
-            )}
+            {this.renderReports()}
             <section className={s.card}>
               <h2>New pothole report</h2>
               {activeJobs.length > 0 && (
@@ -1583,5 +1624,7 @@ class Potholes extends React.Component {
     );
   }
 }
+
+export { isFailedReport };
 
 export default withStyles(maplibreStyles, s)(Potholes);

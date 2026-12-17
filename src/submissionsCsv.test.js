@@ -14,7 +14,13 @@ describe('submissionsCsv', () => {
     );
   });
 
-  test('returns only the BOM when there is nothing to write', () => {
-    expect(submissionsCsv([])).toBe('﻿');
+  test('keeps falsy values as cells instead of blanking them', () => {
+    const csv = submissionsCsv([
+      { count: 0, testify: false, note: '', missing: undefined },
+    ]);
+
+    expect(csv).toBe(
+      '\uFEFF"count"\t"testify"\t"note"\t"missing"\n"0"\t"false"\t""\t""',
+    );
   });
 });

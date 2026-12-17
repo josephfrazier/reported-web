@@ -2987,7 +2987,11 @@ class Home extends React.Component {
         }),
         () => {
           this.savePersistentStateToCookie();
-          this.loadPreviousSubmissions();
+          // Only load previous submissions when the user opted into loading
+          // them (the checkbox), or when they expand the list.
+          if (this.state.isLoadPreviousSubmissionsEnabled) {
+            this.loadPreviousSubmissions();
+          }
           // Now that the user has logged in, request geolocation
           // permission in a trusted context.
           this.geolocateAndSetCoords();
@@ -3021,7 +3025,11 @@ class Home extends React.Component {
             await axios.post('/saveUser', this.profileFields());
             this.setState({ isUserInfoSaving: false, isAuthModalOpen: false });
             this.savePersistentStateToCookie();
-            this.loadPreviousSubmissions();
+            // Only load previous submissions when the user opted into loading
+            // them (the checkbox), or when they expand the list.
+            if (this.state.isLoadPreviousSubmissionsEnabled) {
+              this.loadPreviousSubmissions();
+            }
             // Now that the user has signed up (and is logged in),
             // request geolocation permission in a trusted context.
             this.geolocateAndSetCoords();

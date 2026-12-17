@@ -9,6 +9,7 @@
 import Parse from 'parse/node';
 
 import getSubmissionsInPolygon, {
+  parseDateRange,
   parsePolygonParam,
 } from './getSubmissionsInPolygon.js';
 import startRealParseServer from './testUtils/realParseServer.js';
@@ -70,6 +71,25 @@ describe('getSubmissionsInPolygon', () => {
     task.set('submission', inside);
     task.set('case_id', '311-12345');
     await task.save();
+
+    // A separate patch of reports for the date-range tests, with labels so
+    // each expected result is easy to name.
+    const dateSubmission = async (label, iso) =>
+      saveSubmission({
+        location: new Parse.GeoPoint({
+          latitude: 40.75,
+          longitude: -73.95,
+        }),
+        license: label,
+        timeofreport: new Date(iso),
+        can_be_shared_publicly: true,
+      });
+    await dateSubmission('EARLY', '2026-08-31T23:59:59.999Z');
+    await dateSubmission('FROM', '2026-09-01T00:00:00.000Z');
+    await dateSubmission('MIDDLE', '2026-09-02T12:00:00.000Z');
+    await dateSubmission('SEP3-END', '2026-09-03T23:59:59.999Z');
+    await dateSubmission('TO', '2026-09-04T00:00:00.000Z');
+    await dateSubmission('LATE', '2026-09-04T00:00:00.001Z');
   });
 
   afterAll(() => stopParseServer());
@@ -92,6 +112,97 @@ describe('getSubmissionsInPolygon', () => {
       case_ids: ['311-12345'],
     });
     expect(results[0]).not.toHaveProperty('FirstName');
+  });
+
+  const datePolygonCoords = parsePolygonParam(
+    '40.74,-73.96;40.74,-73.94;40.76,-73.94;40.76,-73.96',
+  );
+
+  const dateLicenses = async range => {
+    const { results } = await getSubmissionsInPolygon({
+      polygonCoords: datePolygonCoords,
+      ...range,
+    });
+    return results.map(result => result.license).sort();
+  };
+
+  test('date-only bounds cover whole UTC calendar days', async () => {
+    const { fromDate, toDate } = parseDateRange({
+      from: '2026-09-01',
+      to: '2026-09-03',
+    });
+
+    expect(await dateLicenses({ fromDate, toDate })).toEqual([
+      'FROM',
+      'MIDDLE',
+      'SEP3-END',
+    ]);
+  });
+
+  test('ISO timestamp bounds are inclusive and use exact instants', async () => {
+    const { fromDate, toDate } = parseDateRange({
+      from: '2026-09-01T00:00:00.000Z',
+      to: '2026-09-04T00:00:00.000Z',
+    });
+
+    expect(await dateLicenses({ fromDate, toDate })).toEqual([
+      'FROM',
+      'MIDDLE',
+      'SEP3-END',
+      'TO',
+    ]);
+  });
+
+  test('accepts an open-ended date range', async () => {
+    const fromOnly = parseDateRange({ from: '2026-09-04T00:00:00.000Z' });
+    expect(fromOnly.toDate).toBeNull();
+    expect(await dateLicenses(fromOnly)).toEqual(['LATE', 'TO']);
+
+    const toOnly = parseDateRange({ to: '2026-08-31' });
+    expect(toOnly.fromDate).toBeNull();
+    expect(await dateLicenses(toOnly)).toEqual(['EARLY']);
+
+    const empty = parseDateRange({ from: '', to: '' });
+    expect(empty).toEqual({ fromDate: null, toDate: null });
+  });
+
+  test('applies the date range before the row limit', async () => {
+    const { fromDate, toDate } = parseDateRange({
+      from: '2026-09-01',
+      to: '2026-09-03',
+    });
+    const { results, capped } = await getSubmissionsInPolygon({
+      polygonCoords: datePolygonCoords,
+      fromDate,
+      toDate,
+      limit: 2,
+    });
+
+    expect(capped).toBe(true);
+    expect(results).toHaveLength(2);
+    expect(
+      results.every(result =>
+        ['FROM', 'MIDDLE', 'SEP3-END'].includes(result.license),
+      ),
+    ).toBe(true);
+  });
+
+  test('rejects malformed or reversed date bounds', () => {
+    expect(() => parseDateRange({ from: 'not-a-date' })).toThrow(
+      'Query parameter "from" must be an ISO 8601 date or timestamp.',
+    );
+    expect(() => parseDateRange({ to: '2026-02-30' })).toThrow(
+      'Query parameter "to" must be an ISO 8601 date or timestamp.',
+    );
+    expect(() => parseDateRange({ from: '2026-09-01T12:00:00' })).toThrow(
+      'Query parameter "from" must be an ISO 8601 date or timestamp.',
+    );
+    expect(() => parseDateRange({ from: ['2026-09-01'] })).toThrow(
+      'Query parameter "from" must be an ISO 8601 date or timestamp.',
+    );
+    expect(() =>
+      parseDateRange({ from: '2026-09-04', to: '2026-09-01' }),
+    ).toThrow('Query parameter "from" must not be later than "to".');
   });
 
   test('rejects a missing or malformed polygon', () => {

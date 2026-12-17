@@ -28,6 +28,7 @@ import srlookup from './srlookup.js';
 import getSubmissionsWithTasks from './getSubmissionsWithTasks.js';
 import getPublicSubmission from './getPublicSubmission.js';
 import getSubmissionsInPolygon, {
+  parseDateRange,
   parsePolygonParam,
 } from './getSubmissionsInPolygon.js';
 import deleteSubmission from './deleteSubmission.js';
@@ -635,14 +636,19 @@ app.get('/submissions-map', async (req, res) => {
 
 app.get('/api/submissions-in-polygon', (req, res) => {
   let polygonCoords;
+  let dateRange;
   try {
     polygonCoords = parsePolygonParam(req.query.polygon);
+    dateRange = parseDateRange({
+      from: req.query.from,
+      to: req.query.to,
+    });
   } catch (e) {
     res.status(400).json({ error: e.message });
     return;
   }
 
-  getSubmissionsInPolygon({ polygonCoords })
+  getSubmissionsInPolygon({ polygonCoords, ...dateRange })
     .then(data => res.json(data))
     .catch(handlePromiseRejection(res));
 });

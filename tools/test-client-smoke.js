@@ -579,6 +579,153 @@ const run = async () => {
       },
     ]);
 
+    // ── Submissions map: date filter ──
+    // The page sends the chosen calendar days to the API as UTC instants for
+    // the visitor's local day boundaries, and refetches when the filter
+    // changes without drawing a new polygon.
+    const datePolygon = '40.68,-73.99;40.68,-73.97;40.70,-73.97;40.70,-73.99';
+    const dateContext = await browser.newContext({
+      timezoneId: 'America/New_York',
+    });
+    const polygonRequests = [];
+    await dateContext.route(/\/api\/submissions-in-polygon(\?|$)/, route => {
+      const requestNumber = polygonRequests.push(
+        new URL(route.request().url()),
+      );
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          results:
+            requestNumber === 1
+              ? [
+                  {
+                    objectId: 'date_1',
+                    location: {
+                      __type: 'GeoPoint',
+                      latitude: 40.69,
+                      longitude: -73.98,
+                    },
+                    typeofcomplaint: 'Blocked the bike lane',
+                    license: 'DATE1',
+                    state: 'NY',
+                    timeofreport: {
+                      __type: 'Date',
+                      iso: '2026-09-02T12:00:00.000Z',
+                    },
+                    photoData0: null,
+                    photoData1: null,
+                    photoData2: null,
+                    case_ids: [],
+                  },
+                ]
+              : [],
+          capped: false,
+        }),
+      });
+    });
+    const datePage = await dateContext.newPage();
+    const dateErrors = [];
+    attachErrorListeners(datePage, dateErrors);
+
+    await datePage.goto(
+      `${BASE_URL}/submissions-map?polygon=${encodeURIComponent(
+        datePolygon,
+      )}&from=2026-09-01&to=2026-09-03`,
+      { waitUntil: 'load' },
+    );
+    await datePage.waitForFunction(
+      () => document.querySelectorAll('.leaflet-marker-icon').length === 1,
+    );
+    const expectedBounds = await datePage.evaluate(() => ({
+      from: new Date(2026, 8, 1, 0, 0, 0, 0).toISOString(),
+      to: new Date(2026, 8, 3, 23, 59, 59, 999).toISOString(),
+      updatedFrom: new Date(2026, 8, 2, 0, 0, 0, 0).toISOString(),
+    }));
+    const initialRequest = polygonRequests[0];
+    const mapFrom = await datePage.locator('#map-from-date').inputValue();
+    const mapTo = await datePage.locator('#map-to-date').inputValue();
+    const drawFrom = await datePage.locator('#draw-from-date').inputValue();
+    const dateFilterVisible = await datePage
+      .locator('#map-date-filter')
+      .isVisible()
+      .catch(() => false);
+
+    const updatedRequestPromise = datePage.waitForRequest(request => {
+      if (!/\/api\/submissions-in-polygon(\?|$)/.test(request.url())) {
+        return false;
+      }
+      return (
+        new URL(request.url()).searchParams.get('from') ===
+        expectedBounds.updatedFrom
+      );
+    });
+    await datePage.fill('#map-from-date', '2026-09-02');
+    await datePage.locator('#map-from-date').dispatchEvent('change');
+    const updatedRequest = await updatedRequestPromise;
+    const updatedRequestUrl = new URL(updatedRequest.url());
+    const emptyFilterCleared = await datePage
+      .waitForFunction(
+        () =>
+          document.querySelector('#count-badge')?.textContent === '0 reports' &&
+          document.querySelectorAll('.leaflet-marker-icon').length === 0,
+      )
+      .then(() => true)
+      .catch(() => false);
+    const updatedPageUrl = new URL(datePage.url());
+
+    failures += runChecks([
+      {
+        name: 'submissions map: sends the date range bounds to the API',
+        ok:
+          initialRequest?.searchParams.get('from') === expectedBounds.from &&
+          initialRequest?.searchParams.get('to') === expectedBounds.to,
+        detail: JSON.stringify({
+          from: initialRequest?.searchParams.get('from'),
+          to: initialRequest?.searchParams.get('to'),
+          expectedBounds,
+        }),
+      },
+      {
+        name: 'submissions map: shows the URL date range in both inputs',
+        ok:
+          dateFilterVisible &&
+          mapFrom === '2026-09-01' &&
+          mapTo === '2026-09-03' &&
+          drawFrom === '2026-09-01',
+        detail: JSON.stringify({
+          dateFilterVisible,
+          mapFrom,
+          mapTo,
+          drawFrom,
+        }),
+      },
+      {
+        name: 'submissions map: changing the date range refetches and updates the URL',
+        ok:
+          updatedRequestUrl.searchParams.get('from') ===
+            expectedBounds.updatedFrom &&
+          updatedRequestUrl.searchParams.get('to') === expectedBounds.to &&
+          updatedPageUrl.searchParams.get('from') === '2026-09-02' &&
+          updatedPageUrl.searchParams.get('to') === '2026-09-03',
+        detail: JSON.stringify({
+          updatedFrom: updatedRequestUrl.searchParams.get('from'),
+          updatedTo: updatedRequestUrl.searchParams.get('to'),
+          pageUrl: updatedPageUrl.toString(),
+          expectedBounds,
+        }),
+      },
+      {
+        name: 'submissions map: an empty filtered result clears old markers',
+        ok: emptyFilterCleared,
+      },
+      {
+        name: 'submissions map: no page or console errors (date filter)',
+        ok: dateErrors.length === 0,
+        detail: dateErrors.join('\n'),
+      },
+    ]);
+
     // ── Submissions map: logged out ──
     const loggedOutContext = await browser.newContext();
     const loggedOutPage = await loggedOutContext.newPage();

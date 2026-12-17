@@ -7,8 +7,7 @@ import {
   STORE_NAME,
   addCachedSubmission,
   clearCachedSubmissions,
-  readCachedSubmissions,
-  readCachedSubmissionsForSync,
+  readCachedSubmissions as readCachedRecord,
   removeCachedSubmission,
   writeCachedSubmissions,
 } from './submissionsCache.js';
@@ -20,6 +19,11 @@ const makeSubmissions = count =>
     objectId: `submission-${i}`,
     timeofreport: i,
   }));
+
+const readCachedList = async () => {
+  const cached = await readCachedRecord();
+  return cached ? cached.submissions : null;
+};
 
 const openRawDb = () =>
   new Promise((resolve, reject) => {
@@ -68,19 +72,19 @@ afterEach(() => {
 
 describe('submissionsCache', () => {
   test('returns null when nothing is cached', async () => {
-    expect(await readCachedSubmissions()).toBeNull();
+    expect(await readCachedList()).toBeNull();
   });
 
   test('round-trips submissions newest-first', async () => {
     const submissions = makeSubmissions(3);
     await writeCachedSubmissions(submissions);
-    expect(await readCachedSubmissions()).toEqual(submissions);
+    expect(await readCachedList()).toEqual(submissions);
   });
 
   test('marks a written list as complete for sync', async () => {
     const submissions = makeSubmissions(2);
     await writeCachedSubmissions(submissions);
-    expect(await readCachedSubmissionsForSync()).toEqual({
+    expect(await readCachedRecord()).toEqual({
       submissions,
       complete: true,
       cursor: null,
@@ -93,7 +97,7 @@ describe('submissionsCache', () => {
       { objectId: 'b', createdAt: '2026-01-05T00:00:00.000Z' },
     ];
     await writeCachedSubmissions(submissions);
-    expect(await readCachedSubmissionsForSync()).toEqual({
+    expect(await readCachedRecord()).toEqual({
       submissions,
       complete: true,
       cursor: '2026-01-05T00:00:00.000Z',
@@ -107,21 +111,17 @@ describe('submissionsCache', () => {
       version: CACHE_VERSION,
       submissions,
     });
-    expect(await readCachedSubmissionsForSync()).toEqual({
+    expect(await readCachedRecord()).toEqual({
       submissions,
       complete: false,
       cursor: null,
     });
   });
 
-  test('returns null for sync data when nothing is cached', async () => {
-    expect(await readCachedSubmissionsForSync()).toBeNull();
-  });
-
   test('caches the whole list, beyond the old 200-submission cap', async () => {
     const submissions = makeSubmissions(500);
     await writeCachedSubmissions(submissions);
-    expect(await readCachedSubmissions()).toEqual(submissions);
+    expect(await readCachedList()).toEqual(submissions);
   });
 
   test('caches submissions larger than the old localStorage budget', async () => {
@@ -129,7 +129,7 @@ describe('submissionsCache', () => {
       { objectId: 'big', notes: 'x'.repeat(2 * 1024 * 1024 + 1) },
     ];
     await writeCachedSubmissions(submissions);
-    expect(await readCachedSubmissions()).toEqual(submissions);
+    expect(await readCachedList()).toEqual(submissions);
   });
 
   test('returns null for cache data in an unexpected shape', async () => {
@@ -138,7 +138,7 @@ describe('submissionsCache', () => {
       version: CACHE_VERSION,
       submissions: {},
     });
-    expect(await readCachedSubmissions()).toBeNull();
+    expect(await readCachedList()).toBeNull();
   });
 
   test('returns null for cache data from a future version', async () => {
@@ -147,7 +147,7 @@ describe('submissionsCache', () => {
       version: CACHE_VERSION + 1,
       submissions: [],
     });
-    expect(await readCachedSubmissions()).toBeNull();
+    expect(await readCachedList()).toBeNull();
   });
 
   test('does not throw when a write fails, and later writes still work', async () => {
@@ -156,10 +156,10 @@ describe('submissionsCache', () => {
     await expect(
       writeCachedSubmissions([{ objectId: 'bad', fn: () => {} }]),
     ).resolves.toBeUndefined();
-    expect(await readCachedSubmissions()).toEqual(makeSubmissions(2));
+    expect(await readCachedList()).toEqual(makeSubmissions(2));
 
     await writeCachedSubmissions(makeSubmissions(3));
-    expect(await readCachedSubmissions()).toEqual(makeSubmissions(3));
+    expect(await readCachedList()).toEqual(makeSubmissions(3));
   });
 
   test('returns null when IndexedDB is unavailable', async () => {
@@ -200,7 +200,7 @@ describe('submissionsCache', () => {
   test('clears the cache', async () => {
     await writeCachedSubmissions(makeSubmissions(2));
     await clearCachedSubmissions();
-    expect(await readCachedSubmissions()).toBeNull();
+    expect(await readCachedList()).toBeNull();
   });
 
   test('removes the legacy localStorage cache on write and clear', async () => {
@@ -217,11 +217,11 @@ describe('submissionsCache', () => {
 describe('addCachedSubmission', () => {
   test('caches a submission when nothing was cached yet', async () => {
     await addCachedSubmission({ objectId: 'new', timeofreport: 'now' });
-    expect(await readCachedSubmissions()).toEqual([
+    expect(await readCachedList()).toEqual([
       { objectId: 'new', timeofreport: 'now', tasks: [] },
     ]);
     // This is not the whole server list, so sync must fetch the full list.
-    expect(await readCachedSubmissionsForSync()).toEqual({
+    expect(await readCachedRecord()).toEqual({
       submissions: [{ objectId: 'new', timeofreport: 'now', tasks: [] }],
       complete: false,
       cursor: null,
@@ -231,11 +231,11 @@ describe('addCachedSubmission', () => {
   test('adds the new submission at the front of the cached list', async () => {
     await writeCachedSubmissions(makeSubmissions(3));
     await addCachedSubmission({ objectId: 'new' });
-    expect(await readCachedSubmissions()).toEqual([
+    expect(await readCachedList()).toEqual([
       { objectId: 'new', tasks: [] },
       ...makeSubmissions(3),
     ]);
-    expect(await readCachedSubmissionsForSync()).toEqual({
+    expect(await readCachedRecord()).toEqual({
       submissions: [{ objectId: 'new', tasks: [] }, ...makeSubmissions(3)],
       complete: true,
       cursor: null,
@@ -259,7 +259,7 @@ describe('addCachedSubmission', () => {
     });
     // The cursor stays at the last server sync so rows from other devices
     // created between that sync and this submission are still fetched.
-    expect(await readCachedSubmissionsForSync()).toEqual({
+    expect(await readCachedRecord()).toEqual({
       submissions: [
         {
           objectId: 'new',
@@ -279,13 +279,13 @@ describe('addCachedSubmission', () => {
     // existing cache must not be overwritten by the new submission alone.
     await writeCachedSubmissions(makeSubmissions(3));
     await addCachedSubmission({ objectId: 'new' });
-    expect(await readCachedSubmissions()).toHaveLength(4);
+    expect(await readCachedList()).toHaveLength(4);
   });
 
   test('does not duplicate a submission that is already cached', async () => {
     await writeCachedSubmissions(makeSubmissions(3));
     await addCachedSubmission({ objectId: 'submission-1', notes: 'updated' });
-    expect(await readCachedSubmissions()).toEqual([
+    expect(await readCachedList()).toEqual([
       { objectId: 'submission-1', notes: 'updated', tasks: [] },
       { objectId: 'submission-0', timeofreport: 0 },
       { objectId: 'submission-2', timeofreport: 2 },
@@ -297,9 +297,7 @@ describe('addCachedSubmission', () => {
       objectId: 'new',
       tasks: [{ objectId: 'task-1' }],
     });
-    expect((await readCachedSubmissions())[0].tasks).toEqual([
-      { objectId: 'task-1' },
-    ]);
+    expect((await readCachedList())[0].tasks).toEqual([{ objectId: 'task-1' }]);
   });
 
   test('does not throw when IndexedDB is unavailable', async () => {
@@ -320,11 +318,11 @@ describe('removeCachedSubmission', () => {
   test('removes the given submission from the cached list', async () => {
     await writeCachedSubmissions(makeSubmissions(3));
     await removeCachedSubmission('submission-1');
-    expect(await readCachedSubmissions()).toEqual([
+    expect(await readCachedList()).toEqual([
       makeSubmissions(3)[0],
       makeSubmissions(3)[2],
     ]);
-    expect(await readCachedSubmissionsForSync()).toEqual({
+    expect(await readCachedRecord()).toEqual({
       submissions: [makeSubmissions(3)[0], makeSubmissions(3)[2]],
       complete: true,
       cursor: null,
@@ -334,12 +332,12 @@ describe('removeCachedSubmission', () => {
   test('leaves the cache untouched for an unknown objectId', async () => {
     await writeCachedSubmissions(makeSubmissions(3));
     await removeCachedSubmission('not-cached');
-    expect(await readCachedSubmissions()).toEqual(makeSubmissions(3));
+    expect(await readCachedList()).toEqual(makeSubmissions(3));
   });
 
   test('does nothing when nothing is cached', async () => {
     await removeCachedSubmission('submission-1');
-    expect(await readCachedSubmissions()).toBeNull();
+    expect(await readCachedList()).toBeNull();
   });
 });
 
@@ -351,7 +349,7 @@ describe('operation ordering', () => {
 
     await Promise.all([write, add, remove]);
 
-    expect(await readCachedSubmissions()).toEqual([
+    expect(await readCachedList()).toEqual([
       { objectId: 'new', tasks: [] },
       makeSubmissions(3)[0],
       makeSubmissions(3)[2],
@@ -364,6 +362,6 @@ describe('operation ordering', () => {
 
     await Promise.all([write, clear]);
 
-    expect(await readCachedSubmissions()).toBeNull();
+    expect(await readCachedList()).toBeNull();
   });
 });

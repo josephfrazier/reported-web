@@ -69,7 +69,7 @@ import vehicleTypeUrl from '../../vehicleTypeUrl.js';
 import {
   addCachedSubmission,
   clearCachedSubmissions,
-  readCachedSubmissionsForSync,
+  readCachedSubmissions,
   removeCachedSubmission,
   writeCachedSubmissions,
 } from './submissionsCache.js';
@@ -2868,7 +2868,7 @@ class Home extends React.Component {
       isPreviousSubmissionsLoading: true,
     });
 
-    const cached = await readCachedSubmissionsForSync();
+    const cached = await readCachedSubmissions();
     if (cacheRequestId !== this.previousSubmissionsCacheRequestId) {
       return;
     }

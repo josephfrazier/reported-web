@@ -130,20 +130,10 @@ const runExclusive = task => {
   return result;
 };
 
+// Returns `{ submissions, complete, cursor }`, or null when nothing is cached.
+// A submission cached from /submit on its own is not complete, so the next
+// load fetches the full list instead of asking only for rows newer than it.
 export const readCachedSubmissions = () =>
-  runExclusive(async () => {
-    const db = await openDb();
-    if (!db) {
-      return null;
-    }
-    const record = await readRecordFromDb(db);
-    return record ? record.submissions : null;
-  }).catch(() => null);
-
-// The cached list plus whether it is a complete server list. A submission
-// cached from /submit on its own is not complete, so the next load fetches
-// the full list instead of asking only for rows newer than it.
-export const readCachedSubmissionsForSync = () =>
   runExclusive(async () => {
     const db = await openDb();
     if (!db) {

@@ -40,6 +40,11 @@ import {
 } from './submissionsCache.js';
 import { HOME_STATE_COOKIE } from '../../homeStateCookie.js';
 
+const readCachedList = async () => {
+  const cached = await readCachedSubmissions();
+  return cached ? cached.submissions : null;
+};
+
 jest.mock('react-modal', () =>
   Object.assign(({ children, isOpen }) => (isOpen ? children : null), {
     setAppElement: jest.fn(),
@@ -4196,7 +4201,7 @@ describe('Home', () => {
 
     // Let the async IndexedDB read resolve and render the cached list.
     await renderer.act(async () => {
-      await readCachedSubmissions();
+      await readCachedList();
       await new Promise(resolve => setImmediate(resolve));
     });
 
@@ -4212,7 +4217,7 @@ describe('Home', () => {
 
     expect(homeRef.current.state.submissions).toEqual(fresh);
     expect(homeRef.current.state.isPreviousSubmissionsLoading).toBe(false);
-    expect(await readCachedSubmissions()).toEqual(fresh);
+    expect(await readCachedList()).toEqual(fresh);
 
     tree.unmount();
     axiosPost.mockRestore();
@@ -4280,7 +4285,7 @@ describe('Home', () => {
 
     const merged = [freshRows[0], boundaryRow, freshRows[1], cached[1]];
     expect(homeRef.current.state.submissions).toEqual(merged);
-    expect(await readCachedSubmissions()).toEqual(merged);
+    expect(await readCachedList()).toEqual(merged);
 
     tree.unmount();
     axiosPost.mockRestore();
@@ -4326,7 +4331,7 @@ describe('Home', () => {
     expect(call[1]).toBeUndefined();
     expect(call[2]).toBeUndefined();
     expect(homeRef.current.state.submissions).toEqual(serverSubmissions);
-    expect(await readCachedSubmissions()).toEqual(serverSubmissions);
+    expect(await readCachedList()).toEqual(serverSubmissions);
 
     tree.unmount();
     axiosPost.mockRestore();
@@ -4366,9 +4371,7 @@ describe('Home', () => {
     // The cache must lose it too, or it would reappear on the next page load
     // until the background fetch replaces the cached list. Reading the cache
     // queues behind the pending write, so it sees the removal.
-    expect(await readCachedSubmissions()).toEqual([
-      { objectId: 'kept-submission' },
-    ]);
+    expect(await readCachedList()).toEqual([{ objectId: 'kept-submission' }]);
     expect(homeRef.current.state.submissions).toEqual([
       { objectId: 'kept-submission' },
     ]);
@@ -5253,7 +5256,7 @@ describe('Home', () => {
       const { submit, cleanup } = await renderWithFiles({ files: [photo] });
       await submit();
 
-      expect(await readCachedSubmissions()).toEqual([
+      expect(await readCachedList()).toEqual([
         {
           objectId: 'objectId123',
           timeofreport: '2020-01-01T00:00:00.000Z',
@@ -5274,9 +5277,10 @@ describe('Home', () => {
       const { submit, cleanup } = await renderWithFiles({ files: [photo] });
       await submit();
 
-      expect(
-        (await readCachedSubmissions()).map(({ objectId }) => objectId),
-      ).toEqual(['objectId123', 'olderSubmission']);
+      expect((await readCachedList()).map(({ objectId }) => objectId)).toEqual([
+        'objectId123',
+        'olderSubmission',
+      ]);
 
       cleanup();
     });
@@ -5293,7 +5297,7 @@ describe('Home', () => {
 
       await submit();
 
-      expect(await readCachedSubmissions()).toBeNull();
+      expect(await readCachedList()).toBeNull();
 
       cleanup();
     });
@@ -5710,7 +5714,7 @@ describe('Home', () => {
 
       await renderer.act(async () => {
         await homeRef.current.handleLogIn();
-        await readCachedSubmissions();
+        await readCachedList();
         await new Promise(resolve => setImmediate(resolve));
       });
 
@@ -5808,7 +5812,7 @@ describe('Home', () => {
 
       await renderer.act(async () => {
         await homeRef.current.handleLogIn();
-        await readCachedSubmissions();
+        await readCachedList();
         await new Promise(resolve => setImmediate(resolve));
       });
 

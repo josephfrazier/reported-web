@@ -23,7 +23,9 @@ const JOB_TIMEOUT_MS = 5 * 60 * 1000;
 // Page 1 is safe to retry: no complaint exists yet. A configured solver
 // runs first, because the headless shell's own token does not pass DOT.
 const MAX_PAGE_1_ATTEMPTS = 3;
-const MAX_SOLVER_ATTEMPTS = 3;
+// DOT's own check rejects most solver tokens (roughly three in four on
+// 2026-12-17), so a job needs several fresh tokens to get past page 1.
+const MAX_SOLVER_ATTEMPTS = 8;
 
 const driverError = (status, message, screenshot) => {
   const error = new Error(message);

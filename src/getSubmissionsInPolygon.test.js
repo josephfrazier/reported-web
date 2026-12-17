@@ -1,43 +1,32 @@
 /**
  * @jest-environment node
  *
- * Characterization tests for server.js's /api/submissions-in-polygon route:
- * real HTTP through the actual express app, against a real Parse Server
- * 9.4.0 backed by a real MongoDB 4.4 started in-memory by
- * mongodb-memory-server, so the full express/Parse path is exercised. These
- * lock in the handler's current behavior so the polygon query can later be
- * extracted from server.js without changing what the route does.
+ * Runs against a real Parse Server 9.4.0 backed by a real MongoDB 4.4 started
+ * in-memory by mongodb-memory-server, so the actual geo query, limit, and
+ * field-selection semantics are exercised instead of a fake.
  */
-
-import http from 'http';
 
 import Parse from 'parse/node';
 
+import getSubmissionsInPolygon, {
+  parsePolygonParam,
+} from './getSubmissionsInPolygon.js';
 import startRealParseServer from './testUtils/realParseServer.js';
-
-jest.mock('./chunk-manifest.json', () => ({}), { virtual: true });
 
 jest.setTimeout(30000);
 
-describe('/api/submissions-in-polygon', () => {
+describe('getSubmissionsInPolygon', () => {
   let stopParseServer;
-  let httpServer;
-  let baseUrl;
 
   beforeAll(async () => {
-    process.env.PARSE_APP_ID = 'test-app';
-    process.env.PARSE_JAVASCRIPT_KEY = 'test-js-key';
-    process.env.PARSE_MASTER_KEY = 'test-master';
-    process.env.HEROKU_RELEASE_VERSION = 'v123';
-    process.env.PLATERECOGNIZER_TOKEN_LIST = 'test-token';
-    process.env.SENTRY_DSN = '';
-
-    const realParse = await startRealParseServer({
+    const { stop } = await startRealParseServer({
       masterKey: 'test-master',
+      // parse-server 5+ defaults client class creation to off. These tests
+      // save `submission`/`tasks` objects as an ordinary client, and in
+      // production both classes already exist in the schema.
       serverOptions: { allowClientClassCreation: true },
     });
-    stopParseServer = realParse.stop;
-    process.env.PARSE_SERVER_URL = Parse.serverURL;
+    stopParseServer = stop;
 
     const Submission = Parse.Object.extend('submission');
     const saveSubmission = async fields => {
@@ -81,82 +70,48 @@ describe('/api/submissions-in-polygon', () => {
     task.set('submission', inside);
     task.set('case_id', '311-12345');
     await task.save();
-
-    // server.js calls app.listen(config.port) in a deferred microtask at
-    // import time, which would bind a real port and leak the handle.
-    // Replace listen synchronously before that microtask runs.
-    // eslint-disable-next-line global-require
-    const app = require('./server.js').default;
-    let listeningResolve;
-    const listeningPromise = new Promise(resolve => {
-      listeningResolve = resolve;
-    });
-    app.listen = (listenPort, callback) => {
-      httpServer = http.createServer(app);
-      httpServer.listen(0, () => {
-        listeningResolve();
-        if (callback) callback();
-      });
-      return httpServer;
-    };
-    await listeningPromise;
-    baseUrl = `http://127.0.0.1:${httpServer.address().port}`;
   });
 
-  afterAll(async () => {
-    if (httpServer) {
-      await new Promise(resolve => httpServer.close(resolve));
-    }
-    if (stopParseServer) {
-      await stopParseServer();
-    }
-  });
+  afterAll(() => stopParseServer());
 
-  const getPolygon = async query => {
-    const response = await fetch(
-      `${baseUrl}/api/submissions-in-polygon?${new URLSearchParams(query)}`,
-      { headers: { 'X-Forwarded-Proto': 'https' } },
-    );
-    const body = await response.json();
-    return { status: response.status, body };
-  };
-
-  const polygon = '40.68,-73.99;40.68,-73.97;40.70,-73.97;40.70,-73.99';
+  const polygonCoords = parsePolygonParam(
+    '40.68,-73.99;40.68,-73.97;40.70,-73.97;40.70,-73.99',
+  );
 
   test('returns public, non-test submissions inside the polygon with case IDs', async () => {
-    const { status, body } = await getPolygon({ polygon });
+    const { results, capped } = await getSubmissionsInPolygon({
+      polygonCoords,
+    });
 
-    expect(status).toBe(200);
-    expect(body.capped).toBe(false);
-    expect(body.results).toHaveLength(1);
-    expect(body.results[0]).toMatchObject({
+    expect(capped).toBe(false);
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({
       typeofcomplaint: 'Blocked the crosswalk',
       license: 'ABC1234',
       loc1_address: '64 Flatbush Ave, Brooklyn',
       case_ids: ['311-12345'],
     });
-    expect(body.results[0]).not.toHaveProperty('FirstName');
+    expect(results[0]).not.toHaveProperty('FirstName');
   });
 
-  test('rejects a missing or malformed polygon', async () => {
-    await expect(getPolygon({})).resolves.toMatchObject({
-      status: 400,
-      body: {
-        error:
-          'Query parameter "polygon" is required and must be a non-empty string.',
-      },
-    });
-    await expect(
-      getPolygon({ polygon: '40.1,-73.1;40.2,-73.2' }),
-    ).resolves.toMatchObject({
-      status: 400,
-      body: { error: 'Polygon must have at least 3 vertices.' },
-    });
-    await expect(
-      getPolygon({ polygon: '40.1,-73.1;bad;40.3,-73.3' }),
-    ).resolves.toMatchObject({
-      status: 400,
-      body: { error: 'Vertex 1 is invalid: expected "lat,lng"' },
-    });
+  test('rejects a missing or malformed polygon', () => {
+    expect(() => parsePolygonParam(undefined)).toThrow(
+      'Query parameter "polygon" is required and must be a non-empty string.',
+    );
+    expect(() => parsePolygonParam('40.1,-73.1;40.2,-73.2')).toThrow(
+      'Polygon must have at least 3 vertices.',
+    );
+    expect(() => parsePolygonParam('40.1,-73.1;bad;40.3,-73.3')).toThrow(
+      'Vertex 1 is invalid: expected "lat,lng"',
+    );
+    expect(() =>
+      parsePolygonParam('40.1,-73.1;north,-73.2;40.3,-73.3'),
+    ).toThrow('Vertex 1 has non-numeric coordinates');
+    expect(() => parsePolygonParam('91,-73.1;40.2,-73.2;40.3,-73.3')).toThrow(
+      'Vertex 0 latitude out of range (-90 to 90)',
+    );
+    expect(() => parsePolygonParam('40.1,-181;40.2,-73.2;40.3,-73.3')).toThrow(
+      'Vertex 0 longitude out of range (-180 to 180)',
+    );
   });
 });

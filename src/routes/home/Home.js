@@ -2890,18 +2890,18 @@ class Home extends React.Component {
 
     // A complete cache only needs rows created after its stored cursor; an
     // incomplete cache or one without a usable cursor fetches the full list.
-    const since = cached && cached.complete ? cached.cursor : null;
-    const incremental = Boolean(since);
+    const createdAtAfter = cached && cached.complete ? cached.cursor : null;
+    const incremental = Boolean(createdAtAfter);
 
-    // No body: the route reads none (only the optional `since` query param).
-    // It authenticates with the session cookie and answers with this reader's
-    // submissions. Handing it the form's state meant sending everything in it,
-    // files included, for a request that uses none of it.
+    // No body: the route reads none (only the optional `createdAtAfter` query
+    // param). It authenticates with the session cookie and answers with this
+    // reader's submissions. Handing it the form's state meant sending
+    // everything in it, files included, for a request that uses none of it.
     try {
       const { data } = await axios.post(
         '/submissions',
         undefined,
-        incremental ? { params: { since } } : undefined,
+        incremental ? { params: { createdAtAfter } } : undefined,
       );
       if (cacheRequestId !== this.previousSubmissionsCacheRequestId) {
         return;

@@ -5,8 +5,11 @@ import getSubmissions from './getSubmissions.js';
 // getSubmissions() plus the tasks join the /submissions route performs, so
 // each submission comes back with its TLC/NYPD task records attached.
 // Extracted from server.js so the response shape has real-Parse coverage.
-export default async function getSubmissionsWithTasks({ authenticate, since }) {
-  const results = await getSubmissions({ authenticate, since });
+export default async function getSubmissionsWithTasks({
+  authenticate,
+  createdAtAfter,
+}) {
+  const results = await getSubmissions({ authenticate, createdAtAfter });
 
   // An incremental request with no new rows is common; don't issue the task
   // query for an empty pointer list.

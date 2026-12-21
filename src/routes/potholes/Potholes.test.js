@@ -181,6 +181,40 @@ describe('failed report filtering', () => {
   });
 });
 
+describe('saved hide failed reports preference', () => {
+  const STORAGE_KEY = 'reportedWebPotholesHideFailedReports';
+
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  const mountInstance = () => {
+    const instance = renderInstance();
+    instance.loadSession = jest.fn();
+    instance.loadInitialLocation = jest.fn();
+    instance.componentDidMount();
+    return instance;
+  };
+
+  test('saves the checkbox value across page loads', () => {
+    const instance = mountInstance();
+    instance.handleHideFailedReports({ target: { checked: true } });
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('true');
+
+    expect(mountInstance().state.hideFailedReports).toBe(true);
+
+    instance.handleHideFailedReports({ target: { checked: false } });
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('false');
+    expect(mountInstance().state.hideFailedReports).toBe(false);
+  });
+
+  test('ignores an unrecognized stored value', () => {
+    window.localStorage.setItem(STORAGE_KEY, 'maybe');
+
+    expect(mountInstance().state.hideFailedReports).toBe(false);
+  });
+});
+
 describe('DefectStatus', () => {
   afterEach(() => {
     jest.restoreAllMocks();

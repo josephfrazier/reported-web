@@ -226,6 +226,57 @@ describe('requestLogging', () => {
     );
   });
 
+  test('keeps submissions-map date range params on the page and its API', () => {
+    const polygon =
+      '40.700000,-74.000000;40.710000,-74.010000;40.720000,-74.020000';
+    const pageReq = {
+      method: 'GET',
+      path: '/submissions-map',
+      ip: '198.51.100.9',
+      query: { polygon, from: '2026-09-01', to: '2026-09-03' },
+      headers: {},
+    };
+    const pageRes = fakeResponse();
+
+    requestLogging(pageReq, pageRes, () => {});
+    pageRes.emit('finish');
+
+    expect(sentryLog).toHaveBeenCalledWith(
+      'http_request',
+      expect.objectContaining({
+        path: '/submissions-map',
+        searchPolygon: polygon,
+        searchFrom: '2026-09-01',
+        searchTo: '2026-09-03',
+      }),
+    );
+
+    const apiReq = {
+      method: 'GET',
+      path: '/api/submissions-in-polygon',
+      ip: '198.51.100.9',
+      query: {
+        polygon,
+        from: '2026-09-01T04:00:00.000Z',
+        to: '2026-09-04T03:59:59.999Z',
+      },
+      headers: {},
+    };
+    const apiRes = fakeResponse();
+
+    requestLogging(apiReq, apiRes, () => {});
+    apiRes.emit('finish');
+
+    expect(sentryLog).toHaveBeenCalledWith(
+      'http_request',
+      expect.objectContaining({
+        path: '/api/submissions-in-polygon',
+        searchFrom: '2026-09-01T04:00:00.000Z',
+        searchTo: '2026-09-04T03:59:59.999Z',
+      }),
+    );
+  });
+
   test('caps a long submissions-map polygon', () => {
     const req = {
       method: 'GET',

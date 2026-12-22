@@ -10,11 +10,13 @@ export default async function getSubmissionsWithTasks({
   authenticate,
   skip,
   limit,
+  createdAtAfter,
 }) {
   const { results, total } = await getSubmissions({
     authenticate,
     skip,
     limit,
+    createdAtAfter,
   });
 
   // A page past the end has no submissions to join, and an empty containedIn

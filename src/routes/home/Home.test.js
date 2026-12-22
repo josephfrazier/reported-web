@@ -27,6 +27,7 @@ import { toast } from 'react-toastify';
 import Modal from 'react-modal';
 import Dropzone from '@josephfrazier/react-dropzone';
 import { MAP } from 'react-google-maps/lib/constants';
+import '../../testUtils/fakeIndexedDb.js';
 import App from '../../components/App.js';
 import plateReadRetry from '../../plateReadRetry.js';
 import { setBatchGroupingSender } from '../../batchGroupingEvents.js';
@@ -34,10 +35,17 @@ import NycAddressAutocomplete from '../../components/NycAddressAutocomplete.js';
 import Home from './Home.js';
 import boroughBoundariesFeatureCollection from '../../boroughBoundaries.js';
 import {
+  addCachedSubmission,
+  clearCachedSubmissions,
   readCachedSubmissions,
   writeCachedSubmissions,
 } from './submissionsCache.js';
 import { HOME_STATE_COOKIE } from '../../homeStateCookie.js';
+
+const readCachedList = async () => {
+  const cached = await readCachedSubmissions();
+  return cached ? cached.submissions : null;
+};
 
 jest.mock('react-modal', () =>
   Object.assign(({ children, isOpen }) => (isOpen ? children : null), {
@@ -4120,9 +4128,170 @@ describe('Home', () => {
     tree.unmount();
   });
 
+  test('shows cached submissions while the fresh list loads', async () => {
+    await clearCachedSubmissions();
+    const cached = [{ objectId: 'cached-1', timeofreport: 'cached' }];
+    await writeCachedSubmissions(cached);
+
+    let resolveSubmissions;
+    const axiosPost = jest.spyOn(axios, 'post').mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolveSubmissions = resolve;
+        }),
+    );
+
+    const homeRef = React.createRef();
+    const tree = renderHome({
+      initialState: { email: 'test@example.com', loginSuccessful: true },
+      homeRef,
+    });
+
+    renderer.act(() => {
+      homeRef.current.loadPreviousSubmissions();
+    });
+
+    // Let the async IndexedDB read resolve and render the cached list.
+    await renderer.act(async () => {
+      await readCachedList();
+      await new Promise(resolve => setImmediate(resolve));
+    });
+
+    expect(homeRef.current.state.submissions).toEqual(cached);
+    expect(homeRef.current.state.hasLoadedPreviousSubmissions).toBe(true);
+    expect(homeRef.current.state.isPreviousSubmissionsLoading).toBe(true);
+
+    const fresh = [{ objectId: 'fresh-1', timeofreport: 'fresh' }];
+    await renderer.act(async () => {
+      resolveSubmissions({ data: { submissions: fresh } });
+      await new Promise(resolve => setImmediate(resolve));
+    });
+
+    expect(homeRef.current.state.submissions).toEqual(fresh);
+    expect(homeRef.current.state.isPreviousSubmissionsLoading).toBe(false);
+    expect(await readCachedList()).toEqual(fresh);
+
+    tree.unmount();
+    axiosPost.mockRestore();
+  });
+
+  test('requests only rows created after the newest cached row and merges them', async () => {
+    await clearCachedSubmissions();
+    const cached = [
+      {
+        objectId: 'cached-new',
+        timeofreport: '2026-02-01T00:00:00.000Z',
+        createdAt: '2026-02-05T00:00:00.000Z',
+        tasks: [],
+      },
+      {
+        objectId: 'cached-old',
+        timeofreport: '2026-01-01T00:00:00.000Z',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        tasks: [],
+      },
+    ];
+    await writeCachedSubmissions(cached);
+
+    const boundaryRow = {
+      ...cached[0],
+      tasks: [{ objectId: 'task-1' }],
+    };
+    const freshRows = [
+      {
+        objectId: 'fresh-recent',
+        timeofreport: '2026-02-10T00:00:00.000Z',
+        createdAt: '2026-02-10T00:00:00.000Z',
+        tasks: [],
+      },
+      {
+        // Filed in February for a January violation: createdAt is after the
+        // cursor, timeofreport is not.
+        objectId: 'fresh-old-violation',
+        timeofreport: '2026-01-15T00:00:00.000Z',
+        createdAt: '2026-02-10T00:00:00.000Z',
+        tasks: [],
+      },
+      boundaryRow,
+    ];
+    const axiosPost = jest
+      .spyOn(axios, 'post')
+      .mockResolvedValue({ data: { submissions: freshRows } });
+
+    const homeRef = React.createRef();
+    const tree = renderHome({
+      initialState: { email: 'test@example.com', loginSuccessful: true },
+      homeRef,
+    });
+
+    await renderer.act(async () => {
+      await homeRef.current.loadPreviousSubmissions();
+    });
+
+    const call = axiosPost.mock.calls.find(([url]) => url === '/submissions');
+    expect(call[0]).toBe('/submissions');
+    expect(call[1]).toBeUndefined();
+    expect(call[2]).toEqual({
+      params: { createdAtAfter: '2026-02-05T00:00:00.000Z' },
+    });
+
+    const merged = [freshRows[0], boundaryRow, freshRows[1], cached[1]];
+    expect(homeRef.current.state.submissions).toEqual(merged);
+    expect(await readCachedList()).toEqual(merged);
+
+    tree.unmount();
+    axiosPost.mockRestore();
+  });
+
+  test('fetches the full list when the cache is incomplete', async () => {
+    await clearCachedSubmissions();
+    await addCachedSubmission({
+      objectId: 'locally-added',
+      timeofreport: '2026-02-05T00:00:00.000Z',
+      createdAt: '2026-02-05T00:00:00.000Z',
+    });
+    const serverSubmissions = [
+      {
+        objectId: 'server-old',
+        timeofreport: '2026-01-01T00:00:00.000Z',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        tasks: [],
+      },
+      {
+        objectId: 'locally-added',
+        timeofreport: '2026-02-05T00:00:00.000Z',
+        createdAt: '2026-02-05T00:00:00.000Z',
+        tasks: [],
+      },
+    ];
+    const axiosPost = jest
+      .spyOn(axios, 'post')
+      .mockResolvedValue({ data: { submissions: serverSubmissions } });
+
+    const homeRef = React.createRef();
+    const tree = renderHome({
+      initialState: { email: 'test@example.com', loginSuccessful: true },
+      homeRef,
+    });
+
+    await renderer.act(async () => {
+      await homeRef.current.loadPreviousSubmissions();
+    });
+
+    const call = axiosPost.mock.calls.find(([url]) => url === '/submissions');
+    expect(call[0]).toBe('/submissions');
+    expect(call[1]).toBeUndefined();
+    expect(call[2]).toBeUndefined();
+    expect(homeRef.current.state.submissions).toEqual(serverSubmissions);
+    expect(await readCachedList()).toEqual(serverSubmissions);
+
+    tree.unmount();
+    axiosPost.mockRestore();
+  });
+
   test('drops a deleted submission from the cached submissions', async () => {
-    localStorage.clear();
-    writeCachedSubmissions([
+    await clearCachedSubmissions();
+    await writeCachedSubmissions([
       { objectId: 'deleted-submission' },
       { objectId: 'kept-submission' },
     ]);
@@ -4152,8 +4321,9 @@ describe('Home', () => {
     });
 
     // The cache must lose it too, or it would reappear on the next page load
-    // until the background fetch replaces the cached list.
-    expect(readCachedSubmissions()).toEqual([{ objectId: 'kept-submission' }]);
+    // until the background fetch replaces the cached list. Reading the cache
+    // queues behind the pending write, so it sees the removal.
+    expect(await readCachedList()).toEqual([{ objectId: 'kept-submission' }]);
     expect(homeRef.current.state.submissions).toEqual([
       { objectId: 'kept-submission' },
     ]);
@@ -5194,12 +5364,12 @@ describe('Home', () => {
     // The 3-a-report cap: the photos over it are in the grid, so the sentence
     // that explains the held Submit sits there as well.
     test('caches the new submission so it survives into the next page load', async () => {
-      localStorage.clear();
+      await clearCachedSubmissions();
       const photo = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
       const { submit, cleanup } = await renderWithFiles({ files: [photo] });
       await submit();
 
-      expect(readCachedSubmissions()).toEqual([
+      expect(await readCachedList()).toEqual([
         {
           objectId: 'objectId123',
           timeofreport: '2020-01-01T00:00:00.000Z',
@@ -5213,14 +5383,14 @@ describe('Home', () => {
     });
 
     test('caches the new submission ahead of the ones already cached', async () => {
-      localStorage.clear();
-      writeCachedSubmissions([{ objectId: 'olderSubmission' }]);
+      await clearCachedSubmissions();
+      await writeCachedSubmissions([{ objectId: 'olderSubmission' }]);
 
       const photo = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
       const { submit, cleanup } = await renderWithFiles({ files: [photo] });
       await submit();
 
-      expect(readCachedSubmissions().map(({ objectId }) => objectId)).toEqual([
+      expect((await readCachedList()).map(({ objectId }) => objectId)).toEqual([
         'objectId123',
         'olderSubmission',
       ]);
@@ -5229,7 +5399,7 @@ describe('Home', () => {
     });
 
     test('does not cache anything when the submit request fails', async () => {
-      localStorage.clear();
+      await clearCachedSubmissions();
       const photo = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
       const { axiosPost, submit, cleanup } = await renderWithFiles({
         files: [photo],
@@ -5240,13 +5410,14 @@ describe('Home', () => {
 
       await submit();
 
-      expect(readCachedSubmissions()).toBeNull();
+      expect(await readCachedList()).toBeNull();
 
       cleanup();
     });
   });
 
-  test('asks for the first page of previous submissions without posting the form state', async () => {
+  test('asks for the previous submissions without posting anything', async () => {
+    await clearCachedSubmissions();
     const axiosPost = jest
       .spyOn(axios, 'post')
       .mockResolvedValue({ data: { submissions: [], total: 0 } });
@@ -5267,12 +5438,15 @@ describe('Home', () => {
     const call = axiosPost.mock.calls.find(([url]) => url === '/submissions');
 
     expect(call[0]).toBe('/submissions');
-    // Only the page's starting row goes in the body: the route authenticates
-    // with the session cookie. It used to be handed the whole form state, and
-    // axios sends every `File` in a body as a multipart file part: with a
-    // plate picked off a photo in that state, the server's multer refused the
-    // request outright and the previous submissions never loaded.
-    expect(call[1]).toEqual({ skip: 0 });
+    // No body for the first page: the route authenticates with the session
+    // cookie and defaults the starting row to 0. It used to be handed the
+    // whole form state, and axios sends every `File` in a body as a multipart
+    // file part: with a plate picked off a photo in that state, the server's
+    // multer refused the request outright and the previous submissions never
+    // loaded.
+    expect(call[1]).toBeUndefined();
+    // No cache, so there is no `createdAtAfter` cursor either.
+    expect(call[2]).toBeUndefined();
 
     tree.unmount();
     axiosPost.mockRestore();
@@ -5280,6 +5454,7 @@ describe('Home', () => {
   });
 
   test('appends the next page of previous submissions', async () => {
+    await clearCachedSubmissions();
     const firstPage = [
       {
         objectId: 'first',
@@ -5300,7 +5475,7 @@ describe('Home', () => {
         if (url === '/submissions') {
           return Promise.resolve({
             data:
-              body.skip === 0
+              (body?.skip ?? 0) === 0
                 ? { submissions: firstPage, total: 2 }
                 : { submissions: secondPage, total: 2 },
           });
@@ -5330,7 +5505,7 @@ describe('Home', () => {
     const calls = axiosPost.mock.calls.filter(
       ([url]) => url === '/submissions',
     );
-    expect(calls.map(([, body]) => body)).toEqual([{ skip: 0 }, { skip: 1 }]);
+    expect(calls.map(([, body]) => body)).toEqual([undefined, { skip: 1 }]);
     expect(homeRef.current.state.submissions).toEqual([
       ...firstPage,
       ...secondPage,
@@ -11114,6 +11289,148 @@ describe('Home', () => {
       expect(homeRef.current.state.can_be_shared_publicly).toBe(false);
       expect(homeRef.current.state.withhold_contact_info_from_nypd).toBe(true);
       expect(homeRef.current.state.receive_nypd_sr_updates_by_email).toBe(true);
+
+      tree.unmount();
+      axiosPost.mockRestore();
+    });
+
+    test('does not load previous submissions after login by default', async () => {
+      await clearCachedSubmissions();
+      await writeCachedSubmissions([{ objectId: 'cached-1' }]);
+      const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
+        if (url === '/api/logIn') {
+          return Promise.resolve({
+            data: {
+              email: 'test@example.com',
+              FirstName: 'Test',
+              LastName: 'User',
+              Phone: '5551234567',
+              testify: false,
+            },
+          });
+        }
+        return Promise.resolve({ data: { submissions: [] } });
+      });
+      const homeRef = React.createRef();
+
+      const tree = renderHome({
+        homeRef,
+        initialState: {
+          email: 'test@example.com',
+          password: 'test-password',
+          loginSuccessful: false,
+          isLoadPreviousSubmissionsEnabled: false,
+        },
+      });
+
+      await renderer.act(async () => {
+        await homeRef.current.handleLogIn();
+        await readCachedList();
+        await new Promise(resolve => setImmediate(resolve));
+      });
+
+      expect(
+        axiosPost.mock.calls.filter(([url]) => url === '/submissions'),
+      ).toHaveLength(0);
+      expect(homeRef.current.state.loginSuccessful).toBe(true);
+      expect(homeRef.current.state.submissions).toEqual([]);
+      expect(homeRef.current.state.hasLoadedPreviousSubmissions).toBe(false);
+
+      tree.unmount();
+      axiosPost.mockRestore();
+    });
+
+    test('does not load previous submissions after signup by default', async () => {
+      await clearCachedSubmissions();
+      const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
+        if (url === '/api/logIn') {
+          return Promise.resolve({
+            data: {
+              email: 'test@example.com',
+              FirstName: 'Test',
+              LastName: 'User',
+              Phone: '5551234567',
+              testify: false,
+            },
+          });
+        }
+        return Promise.resolve({ data: {} });
+      });
+      const homeRef = React.createRef();
+
+      const tree = renderHome({
+        homeRef,
+        initialState: {
+          email: 'test@example.com',
+          password: 'test-password',
+          loginSuccessful: false,
+          isLoadPreviousSubmissionsEnabled: false,
+        },
+      });
+
+      await renderer.act(async () => {
+        await homeRef.current.handleSignUp({ preventDefault() {} });
+        await new Promise(resolve => setImmediate(resolve));
+      });
+
+      expect(
+        axiosPost.mock.calls.filter(([url]) => url === '/submissions'),
+      ).toHaveLength(0);
+      expect(homeRef.current.state.loginSuccessful).toBe(true);
+      expect(homeRef.current.state.submissions).toEqual([]);
+      expect(homeRef.current.state.hasLoadedPreviousSubmissions).toBe(false);
+
+      tree.unmount();
+      axiosPost.mockRestore();
+    });
+
+    test('loads previous submissions after login when the preference is enabled', async () => {
+      await clearCachedSubmissions();
+      const fresh = [{ objectId: 'fresh-1' }];
+      const axiosPost = jest.spyOn(axios, 'post').mockImplementation(url => {
+        if (url === '/api/logIn') {
+          return Promise.resolve({
+            data: {
+              email: 'test@example.com',
+              FirstName: 'Test',
+              LastName: 'User',
+              Phone: '5551234567',
+              testify: false,
+            },
+          });
+        }
+        if (url === '/submissions') {
+          return Promise.resolve({ data: { submissions: fresh } });
+        }
+        return Promise.resolve({ data: {} });
+      });
+      const homeRef = React.createRef();
+
+      const tree = renderHome({
+        homeRef,
+        initialState: {
+          email: 'test@example.com',
+          password: 'test-password',
+          loginSuccessful: false,
+          isLoadPreviousSubmissionsEnabled: false,
+        },
+      });
+
+      renderer.act(() => {
+        homeRef.current.setState({ isLoadPreviousSubmissionsEnabled: true });
+      });
+      axiosPost.mockClear();
+
+      await renderer.act(async () => {
+        await homeRef.current.handleLogIn();
+        await readCachedList();
+        await new Promise(resolve => setImmediate(resolve));
+      });
+
+      expect(
+        axiosPost.mock.calls.filter(([url]) => url === '/submissions'),
+      ).toHaveLength(1);
+      expect(homeRef.current.state.submissions).toEqual(fresh);
 
       tree.unmount();
       axiosPost.mockRestore();

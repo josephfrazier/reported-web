@@ -32,6 +32,7 @@ import s from './Potholes.css';
 
 const POLL_INTERVAL_MS = 4000;
 const STORAGE_KEY = 'reportedWebPotholesJobs';
+const HIDE_FAILED_REPORTS_STORAGE_KEY = 'reportedWebPotholesHideFailedReports';
 const ANDROID_EXIF_ISSUE_URL =
   'https://github.com/josephfrazier/reported-web/issues/751';
 
@@ -40,6 +41,9 @@ const TERMINAL_STATUSES = new Set([...TERMINAL_STATUS_LIST, 'interrupted']);
 
 const isTerminal = job => TERMINAL_STATUSES.has(job.status);
 const isActive = job => !isTerminal(job);
+// Finished jobs that did not file a report are failures. Active jobs stay
+// visible so the user can watch them.
+const isFailedReport = job => isTerminal(job) && job.status !== 'done';
 
 // A link to the screenshot endpoint 404s once the queue has dropped the job
 // (a restart, or more than 15 minutes after it finished). Only offer the link
@@ -185,6 +189,27 @@ const writeStoredJobs = (userId, jobs) => {
   }
 };
 
+const readHideFailedReports = () => {
+  try {
+    return (
+      window.localStorage.getItem(HIDE_FAILED_REPORTS_STORAGE_KEY) === 'true'
+    );
+  } catch {
+    return false;
+  }
+};
+
+const writeHideFailedReports = hideFailedReports => {
+  try {
+    window.localStorage.setItem(
+      HIDE_FAILED_REPORTS_STORAGE_KEY,
+      hideFailedReports ? 'true' : 'false',
+    );
+  } catch {
+    // A full or blocked localStorage must not break the page.
+  }
+};
+
 const mergeJobs = (activeJobs, storedJobs) => {
   const activeById = new Map(activeJobs.map(job => [job.id, job]));
   const merged = new Map();
@@ -322,6 +347,68 @@ JobPhotos.defaultProps = {
   userId: null,
 };
 
+// DOT's CheckStatus page has no CORS headers and is an ASP.NET postback
+// form, so the server looks the status up and this only displays it.
+class DefectStatus extends React.Component {
+  constructor(props) {
+    super(props);
+    this.mounted = false;
+    this.state = { details: null, error: null };
+  }
+
+  componentDidMount() {
+    this.mounted = true;
+    this.load();
+  }
+
+  componentWillUnmount() {
+    this.mounted = false;
+  }
+
+  load = async () => {
+    const { defectId } = this.props;
+    try {
+      const { data } = await axios.get(
+        `/api/potholes/defects/${encodeURIComponent(defectId)}/status`,
+      );
+      if (this.mounted) {
+        this.setState({ details: data, error: null });
+      }
+    } catch (error) {
+      if (this.mounted) {
+        this.setState({ details: null, error: errorMessage(error) });
+      }
+      if (error.response?.status !== 404) {
+        console.error({ feature: 'potholes', error });
+      }
+    }
+  };
+
+  render() {
+    const { details, error } = this.state;
+    if (details) {
+      return (
+        <dl className={s['job-status']}>
+          <dt>Type:</dt>
+          <dd>{details.type || '—'}</dd>
+          <dt>Status:</dt>
+          <dd>{details.status || '—'}</dd>
+          <dt>Action Taken:</dt>
+          <dd>{details.actionTaken || '—'}</dd>
+        </dl>
+      );
+    }
+    if (error) {
+      return <p className={s.hint}>{error}</p>;
+    }
+    return null;
+  }
+}
+
+DefectStatus.propTypes = {
+  defectId: PropTypes.string.isRequired,
+};
+
 class Potholes extends React.Component {
   static propTypes = {
     commitHash: PropTypes.string,
@@ -369,6 +456,7 @@ class Potholes extends React.Component {
       submitNotice: null,
 
       jobs: [],
+      hideFailedReports: false,
     };
     this.mounted = false;
     this.pollTimer = null;
@@ -380,6 +468,9 @@ class Potholes extends React.Component {
 
   componentDidMount() {
     this.mounted = true;
+    if (readHideFailedReports()) {
+      this.setState({ hideFailedReports: true });
+    }
     this.loadSession();
     if (this.state.loggedIn) {
       this.loadInitialLocation();
@@ -402,6 +493,12 @@ class Potholes extends React.Component {
   handleChange = event => {
     const { name, value } = event.target;
     this.setState({ [name]: value }, this.persistContact);
+  };
+
+  handleHideFailedReports = event => {
+    const { checked } = event.target;
+    this.setState({ hideFailedReports: checked });
+    writeHideFailedReports(checked);
   };
 
   handleDateChange = event => {
@@ -1109,6 +1206,7 @@ class Potholes extends React.Component {
             <p>
               Defect ID: <strong>{job.defectId}</strong>
             </p>
+            <DefectStatus defectId={job.defectId} />
             <p>
               <a
                 href={job.checkStatusUrl || CHECK_STATUS_URL}
@@ -1156,6 +1254,7 @@ class Potholes extends React.Component {
                 Defect ID: <strong>{job.defectId}</strong>
               </p>
             )}
+            {job.defectId && <DefectStatus defectId={job.defectId} />}
             <p>
               <a
                 href={job.checkStatusUrl || CHECK_STATUS_URL}
@@ -1533,6 +1632,46 @@ class Potholes extends React.Component {
     );
   };
 
+  renderReports = () => {
+    const { jobs, hideFailedReports } = this.state;
+    if (jobs.length === 0) {
+      return null;
+    }
+    const hasFailedReports = jobs.some(isFailedReport);
+    const visibleJobs = hideFailedReports
+      ? jobs.filter(job => !isFailedReport(job))
+      : jobs;
+    return (
+      <section className={s.card}>
+        <div className={s['job-list-header']}>
+          <h2>Your pothole reports</h2>
+          {hasFailedReports && (
+            <label
+              className={s['job-filter']}
+              htmlFor="potholes-hide-failed-reports"
+            >
+              <input
+                id="potholes-hide-failed-reports"
+                type="checkbox"
+                name="hideFailedReports"
+                checked={hideFailedReports}
+                onChange={this.handleHideFailedReports}
+              />
+              Hide failed reports
+            </label>
+          )}
+        </div>
+        {visibleJobs.length > 0 ? (
+          <div className={s['job-list']}>
+            {visibleJobs.map(job => this.renderJob(job))}
+          </div>
+        ) : (
+          <p className={s.hint}>Failed reports are hidden.</p>
+        )}
+      </section>
+    );
+  };
+
   render() {
     const { loggedIn, jobs } = this.state;
     const activeJobs = jobs.filter(isActive);
@@ -1558,14 +1697,7 @@ class Potholes extends React.Component {
           this.renderLogin()
         ) : (
           <>
-            {jobs.length > 0 && (
-              <section className={s.card}>
-                <h2>Your pothole reports</h2>
-                <div className={s['job-list']}>
-                  {jobs.map(job => this.renderJob(job))}
-                </div>
-              </section>
-            )}
+            {this.renderReports()}
             <section className={s.card}>
               <h2>New pothole report</h2>
               {activeJobs.length > 0 && (
@@ -1583,5 +1715,7 @@ class Potholes extends React.Component {
     );
   }
 }
+
+export { DefectStatus, isFailedReport };
 
 export default withStyles(maplibreStyles, s)(Potholes);

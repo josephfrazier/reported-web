@@ -150,4 +150,47 @@ describe('getSubmissionsWithTasks', () => {
 
     expect(page).toEqual({ submissions: [], total: 2 });
   });
+
+  test('joins tasks for rows returned by a createdAtAfter query', async () => {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const Submission = Parse.Object.extend('submission');
+    const newer = new Submission();
+    newer.set('Username', username);
+    newer.set('timeofreport', new Date('2026-09-02T00:00:00.000Z'));
+    await newer.save();
+
+    const Task = Parse.Object.extend('tasks');
+    const task = new Task();
+    task.set('submission', newer);
+    task.set('action', 'submit 311 complaint');
+    task.set('case_id', 'TLC-99999');
+    await task.save();
+
+    const { submissions: results, total } = await getSubmissionsWithTasks({
+      authenticate,
+      createdAtAfter: newer.createdAt,
+    });
+
+    expect(results).toHaveLength(1);
+    expect(total).toBe(3);
+    expect(results[0]).toMatchObject({
+      objectId: newer.id,
+      tasks: [
+        {
+          objectId: task.id,
+          action: 'submit 311 complaint',
+          case_id: 'TLC-99999',
+        },
+      ],
+    });
+  });
+
+  test('returns an empty list when no rows are newer than createdAtAfter', async () => {
+    const { submissions } = await getSubmissionsWithTasks({
+      authenticate,
+      createdAtAfter: new Date(Date.now() + 60_000),
+    });
+
+    expect(submissions).toEqual([]);
+  });
 });

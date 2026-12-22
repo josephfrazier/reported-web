@@ -32,6 +32,7 @@ import s from './Potholes.css';
 
 const POLL_INTERVAL_MS = 4000;
 const STORAGE_KEY = 'reportedWebPotholesJobs';
+const HIDE_FAILED_REPORTS_STORAGE_KEY = 'reportedWebPotholesHideFailedReports';
 const ANDROID_EXIF_ISSUE_URL =
   'https://github.com/josephfrazier/reported-web/issues/751';
 
@@ -182,6 +183,27 @@ const writeStoredJobs = (userId, jobs) => {
         userId,
         jobs: jobs.slice(0, 10).map(storedJobFields),
       }),
+    );
+  } catch {
+    // A full or blocked localStorage must not break the page.
+  }
+};
+
+const readHideFailedReports = () => {
+  try {
+    return (
+      window.localStorage.getItem(HIDE_FAILED_REPORTS_STORAGE_KEY) === 'true'
+    );
+  } catch {
+    return false;
+  }
+};
+
+const writeHideFailedReports = hideFailedReports => {
+  try {
+    window.localStorage.setItem(
+      HIDE_FAILED_REPORTS_STORAGE_KEY,
+      hideFailedReports ? 'true' : 'false',
     );
   } catch {
     // A full or blocked localStorage must not break the page.
@@ -446,6 +468,9 @@ class Potholes extends React.Component {
 
   componentDidMount() {
     this.mounted = true;
+    if (readHideFailedReports()) {
+      this.setState({ hideFailedReports: true });
+    }
     this.loadSession();
     if (this.state.loggedIn) {
       this.loadInitialLocation();
@@ -471,7 +496,9 @@ class Potholes extends React.Component {
   };
 
   handleHideFailedReports = event => {
-    this.setState({ hideFailedReports: event.target.checked });
+    const { checked } = event.target;
+    this.setState({ hideFailedReports: checked });
+    writeHideFailedReports(checked);
   };
 
   handleDateChange = event => {

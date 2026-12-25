@@ -88,6 +88,7 @@ describe('submissionsCache', () => {
       submissions,
       complete: true,
       cursor: null,
+      tasksCursor: null,
     });
   });
 
@@ -101,6 +102,20 @@ describe('submissionsCache', () => {
       submissions,
       complete: true,
       cursor: '2026-01-05T00:00:00.000Z',
+      tasksCursor: null,
+    });
+  });
+
+  test('stores the tasks sync cursor', async () => {
+    const submissions = makeSubmissions(2);
+    await writeCachedSubmissions(submissions, {
+      tasksCursor: '2026-01-06T00:00:00.000Z',
+    });
+    expect(await readCachedRecord()).toEqual({
+      submissions,
+      complete: true,
+      cursor: null,
+      tasksCursor: '2026-01-06T00:00:00.000Z',
     });
   });
 
@@ -115,7 +130,19 @@ describe('submissionsCache', () => {
       submissions,
       complete: false,
       cursor: null,
+      tasksCursor: null,
     });
+  });
+
+  test('ignores a record from before the tasks sync cursor existed', async () => {
+    await putRawRecord({
+      key: RECORD_KEY,
+      version: CACHE_VERSION - 1,
+      submissions: makeSubmissions(1),
+      complete: true,
+      cursor: '2026-01-02T00:00:00.000Z',
+    });
+    expect(await readCachedList()).toBeNull();
   });
 
   test('caches the whole list, beyond the old 200-submission cap', async () => {
@@ -225,6 +252,7 @@ describe('addCachedSubmission', () => {
       submissions: [{ objectId: 'new', timeofreport: 'now', tasks: [] }],
       complete: false,
       cursor: null,
+      tasksCursor: null,
     });
   });
 
@@ -239,6 +267,7 @@ describe('addCachedSubmission', () => {
       submissions: [{ objectId: 'new', tasks: [] }, ...makeSubmissions(3)],
       complete: true,
       cursor: null,
+      tasksCursor: null,
     });
   });
 
@@ -251,14 +280,17 @@ describe('addCachedSubmission', () => {
         tasks: [],
       },
     ];
-    await writeCachedSubmissions(cached);
+    await writeCachedSubmissions(cached, {
+      tasksCursor: '2026-01-02T00:00:00.000Z',
+    });
     await addCachedSubmission({
       objectId: 'new',
       timeofreport: '2026-02-01T00:00:00.000Z',
       createdAt: '2026-02-01T00:00:00.000Z',
     });
-    // The cursor stays at the last server sync so rows from other devices
-    // created between that sync and this submission are still fetched.
+    // The cursors stay at the last server sync so rows from other devices
+    // created between that sync and this submission are still fetched, and
+    // tasks created for the new submission later are picked up.
     expect(await readCachedRecord()).toEqual({
       submissions: [
         {
@@ -271,6 +303,7 @@ describe('addCachedSubmission', () => {
       ],
       complete: true,
       cursor: '2026-01-01T00:00:00.000Z',
+      tasksCursor: '2026-01-02T00:00:00.000Z',
     });
   });
 
@@ -316,7 +349,9 @@ describe('addCachedSubmission', () => {
 
 describe('removeCachedSubmission', () => {
   test('removes the given submission from the cached list', async () => {
-    await writeCachedSubmissions(makeSubmissions(3));
+    await writeCachedSubmissions(makeSubmissions(3), {
+      tasksCursor: '2026-01-06T00:00:00.000Z',
+    });
     await removeCachedSubmission('submission-1');
     expect(await readCachedList()).toEqual([
       makeSubmissions(3)[0],
@@ -326,6 +361,7 @@ describe('removeCachedSubmission', () => {
       submissions: [makeSubmissions(3)[0], makeSubmissions(3)[2]],
       complete: true,
       cursor: null,
+      tasksCursor: '2026-01-06T00:00:00.000Z',
     });
   });
 

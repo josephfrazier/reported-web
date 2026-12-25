@@ -15,7 +15,8 @@
  * parse on every page load, and has a much larger quota.
  *
  * The record also carries the newest `createdAt` from the last server-synced
- * list (the cursor for asking only for newer rows) and whether the list is
+ * list (the cursor for asking only for newer rows), the server time of that
+ * sync (`tasksCursor`, for tasks changed since then), and whether the list is
  * complete, since a locally added submission alone is not the whole list.
  *
  * The cache is not keyed per user: a script that can read it can also call
@@ -32,7 +33,7 @@ export const DB_NAME = 'reportedWebSubmissionsCache';
 export const DB_VERSION = 1;
 export const STORE_NAME = 'submissions';
 export const RECORD_KEY = 'list';
-export const CACHE_VERSION = 1;
+export const CACHE_VERSION = 2;
 
 // The key the previous localStorage cache used. Writes and clears remove it
 // so an upgraded browser does not keep an unused copy of old submissions.
@@ -89,12 +90,18 @@ const readRecordFromDb = async db => {
       // incomplete, so the next load fetches the whole list once.
       complete: record.complete === true,
       cursor: typeof record.cursor === 'string' ? record.cursor : null,
+      tasksCursor:
+        typeof record.tasksCursor === 'string' ? record.tasksCursor : null,
     };
   }
   return null;
 };
 
-const writeToDb = async (db, submissions, { complete, cursor }) => {
+const writeToDb = async (
+  db,
+  submissions,
+  { complete, cursor, tasksCursor },
+) => {
   const transaction = db.transaction(STORE_NAME, 'readwrite');
   transaction.objectStore(STORE_NAME).put({
     key: RECORD_KEY,
@@ -102,6 +109,7 @@ const writeToDb = async (db, submissions, { complete, cursor }) => {
     submissions,
     complete,
     cursor,
+    tasksCursor,
   });
   await transactionDone(transaction);
 };
@@ -130,9 +138,10 @@ const runExclusive = task => {
   return result;
 };
 
-// Returns `{ submissions, complete, cursor }`, or null when nothing is cached.
-// A submission cached from /submit on its own is not complete, so the next
-// load fetches the full list instead of asking only for rows newer than it.
+// Returns `{ submissions, complete, cursor, tasksCursor }`, or null when
+// nothing is cached. A submission cached from /submit on its own is not
+// complete, so the next load fetches the first page instead of asking only
+// for rows newer than it.
 export const readCachedSubmissions = () =>
   runExclusive(async () => {
     const db = await openDb();
@@ -142,19 +151,24 @@ export const readCachedSubmissions = () =>
     return readRecordFromDb(db);
   }).catch(() => null);
 
-// A paginated first page is not the whole history; the caller passes
-// `complete: false` so the next load fetches the first page again instead of
-// treating the cache as the entire list.
-export const writeCachedSubmissions = (submissions, { complete = true } = {}) =>
+// `complete` says whether the list is the whole history. A paged list is not:
+// recording it as complete would make the next load ask only for rows newer
+// than its cursor and silently miss the pages that were never fetched.
+// `tasksCursor` is the server time of the sync that wrote the list's tasks.
+export const writeCachedSubmissions = (
+  submissions,
+  { complete = true, tasksCursor = null } = {},
+) =>
   runExclusive(async () => {
     const db = await openDb();
     if (!db) {
       return;
     }
-    const newest = newestCreatedAt(submissions);
+    const newest = complete ? newestCreatedAt(submissions) : null;
     await writeToDb(db, submissions, {
       complete,
       cursor: newest ? newest.toISOString() : null,
+      tasksCursor,
     });
     removeLegacyLocalStorageCache();
   }).catch(() => {});
@@ -183,12 +197,14 @@ export const addCachedSubmission = submission =>
         ),
       ],
       // Adding to a complete cache keeps it complete; caching a submission
-      // with no prior list leaves it incomplete. The cursor stays where the
-      // last server sync left it, so newer rows from other devices between
-      // that sync and this submission are still fetched next time.
+      // with no prior list leaves it incomplete. The cursors stay where the
+      // last server sync left them, so newer rows from other devices between
+      // that sync and this submission are still fetched next time, and tasks
+      // created for the new submission later are still picked up.
       {
         complete: record ? record.complete : false,
         cursor: record ? record.cursor : null,
+        tasksCursor: record ? record.tasksCursor : null,
       },
     );
     removeLegacyLocalStorageCache();
@@ -209,7 +225,11 @@ export const removeCachedSubmission = objectId =>
         record.submissions.filter(
           submission => submission.objectId !== objectId,
         ),
-        { complete: record.complete, cursor: record.cursor },
+        {
+          complete: record.complete,
+          cursor: record.cursor,
+          tasksCursor: record.tasksCursor,
+        },
       );
       removeLegacyLocalStorageCache();
     }

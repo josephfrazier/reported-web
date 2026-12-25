@@ -26,8 +26,11 @@ import { geosearch } from './geoclient.js';
 import getVehicleType from './getVehicleType.js';
 import srlookup from './srlookup.js';
 import getSubmissionsWithTasks from './getSubmissionsWithTasks.js';
+import {
+  parseCreatedAtAfterParam,
+  parseTasksUpdatedAfterParam,
+} from './getSubmissions.js';
 import submissionsCsv from './submissionsCsv.js';
-import { parseCreatedAtAfterParam } from './getSubmissions.js';
 import getPublicSubmission from './getPublicSubmission.js';
 import getSubmissionsInPolygon, {
   parseDateRange,
@@ -368,28 +371,63 @@ installPotholesApi(app, {
   unlimitedEmails: potholesUnlimitedEmails,
 });
 
+// Every submission at once, for the Previous Submissions list's "Load all"
+// button. The list is paged by default; this route is the reader's explicit
+// opt-in to the whole history. It sits above `/submissions` because that
+// mount's prefix also matches this path.
+app.use('/submissions/all', (req, res) => {
+  // Captured before the reads, so a task updated while they run is picked up
+  // by the next sync rather than falling behind its cursor.
+  const syncedAt = new Date();
+  getSubmissionsWithTasks({
+    authenticate: authenticateRequest(req, res),
+    limit: Number.MAX_SAFE_INTEGER,
+  })
+    .then(({ submissions, total }) => {
+      res.json({ submissions, total, tasksSyncedAt: syncedAt.toISOString() });
+    })
+    .catch(handlePromiseRejection(res));
+});
+
 // The Previous Submissions list asks for one page at a time. The page size is
-// fixed in getSubmissions.js and only the starting row comes from the client,
-// so a reader can walk their history without the response carrying all of it.
-// A missing or malformed skip means the first page. A complete client cache
-// asks only for rows created since its cursor (`createdAtAfter`).
+// fixed in getSubmissions.js and the client sends the sort keys of the last
+// row it holds as `olderThan`, so rows inserted or deleted between pages
+// cannot shift the boundary. A missing or malformed cursor means the first
+// page. A complete cache asks only for rows created since its cursor
+// (`createdAtAfter`) and for submissions whose tasks changed since its last
+// sync (`tasksUpdatedAfter`). `tasksSyncedAt` is the server time to use as the
+// next tasks cursor.
 app.use('/submissions', (req, res) => {
+  const syncedAt = new Date();
   let createdAtAfter;
+  let tasksUpdatedAfter;
   try {
     createdAtAfter = parseCreatedAtAfterParam(req.query.createdAtAfter);
+    tasksUpdatedAfter = parseTasksUpdatedAfterParam(
+      req.query.tasksUpdatedAfter,
+    );
   } catch (e) {
     res.status(400).json({ error: e.message });
     return;
   }
 
-  const skip = Number(req.body?.skip);
+  const cursor = req.body?.olderThan;
+  const timeofreport = new Date(cursor?.timeofreport);
+  const createdAt = new Date(cursor?.createdAt);
+  const olderThan =
+    cursor &&
+    !Number.isNaN(timeofreport.valueOf()) &&
+    !Number.isNaN(createdAt.valueOf())
+      ? { timeofreport, createdAt }
+      : undefined;
   getSubmissionsWithTasks({
     authenticate: authenticateRequest(req, res),
-    skip: Number.isInteger(skip) && skip > 0 ? skip : 0,
     createdAtAfter,
+    tasksUpdatedAfter,
+    olderThan,
   })
     .then(({ submissions, total }) => {
-      res.json({ submissions, total });
+      res.json({ submissions, total, tasksSyncedAt: syncedAt.toISOString() });
     })
     .catch(handlePromiseRejection(res));
 });

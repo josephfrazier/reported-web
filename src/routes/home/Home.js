@@ -1563,6 +1563,7 @@ class Home extends React.Component {
       isUserInfoSaving: false,
       isSubmitting: false,
       isPreviousSubmissionsLoading: false,
+      isLoadingAllPreviousSubmissions: false,
       hasLoadedPreviousSubmissions: false,
       // How many submissions the account has in all, once a page has been
       // fetched; null until then. See loadPreviousSubmissions.
@@ -5472,33 +5473,40 @@ class Home extends React.Component {
       });
     }
 
-    // A complete cache only needs rows created after its stored cursor; an
-    // incomplete cache or one without a usable cursor fetches the first page.
+    // A complete cache only needs rows created after its stored cursor and
+    // submissions whose tasks changed since its last sync (`tasksUpdatedAfter`);
+    // an incomplete cache, or one missing either cursor, fetches the first
+    // page.
     const createdAtAfter = cached && cached.complete ? cached.cursor : null;
-    const incremental = Boolean(createdAtAfter);
+    const tasksUpdatedAfter =
+      cached && cached.complete ? cached.tasksCursor : null;
+    const incremental = Boolean(createdAtAfter && tasksUpdatedAfter);
 
-    // No body for the first page: the route authenticates with the session
-    // cookie and defaults the starting row to 0. An incremental request sends
-    // its cursor as a query param and receives every newer row in one response.
-    // Handing the route the form's state meant sending everything in it, files
-    // included, for a request that uses none of it.
+    // No body: the route reads none (only the optional `createdAtAfter` and
+    // `tasksUpdatedAfter` query params). It authenticates with the session
+    // cookie and answers with this reader's submissions. Handing it the form's
+    // state meant sending everything in it, files included, for a request that
+    // uses none of it.
     try {
       const { data } = await axios.post(
         '/submissions',
         undefined,
-        incremental ? { params: { createdAtAfter } } : undefined,
+        incremental
+          ? { params: { createdAtAfter, tasksUpdatedAfter } }
+          : undefined,
       );
       if (cacheRequestId !== this.previousSubmissionsCacheRequestId) {
         return;
       }
-      const { submissions: serverSubmissions, total } = data;
+      const { submissions: serverSubmissions, tasksSyncedAt } = data;
       const submissions = incremental
         ? mergeSubmissions(cached.submissions, serverSubmissions)
         : serverSubmissions;
-      const nextTotal = typeof total === 'number' ? total : submissions.length;
+      const total =
+        typeof data.total === 'number' ? data.total : submissions.length;
       this.setState({
         submissions,
-        previousSubmissionsTotal: nextTotal,
+        previousSubmissionsTotal: total,
         isPreviousSubmissionsLoading: false,
         hasLoadedPreviousSubmissions: true,
       });
@@ -5506,7 +5514,8 @@ class Home extends React.Component {
       // every submission. A first page is not complete, so the next load
       // fetches page one again instead of asking only for newer rows.
       writeCachedSubmissions(submissions, {
-        complete: incremental ? true : submissions.length >= nextTotal,
+        complete: incremental ? true : submissions.length >= total,
+        tasksCursor: tasksSyncedAt ?? cached?.tasksCursor ?? null,
       });
     } catch (error) {
       if (cacheRequestId !== this.previousSubmissionsCacheRequestId) {
@@ -5536,17 +5545,32 @@ class Home extends React.Component {
       return;
     }
 
+    // The last row the list holds is the cursor: the server returns the rows
+    // that sort after it, so a report filed between pages cannot shift the
+    // boundary.
+    const last = submissions[submissions.length - 1];
+    if (!last) {
+      return;
+    }
+
     this.setState({
       isPreviousSubmissionsLoading: true,
     });
 
     axios
-      .post('/submissions', { skip: submissions.length })
+      .post('/submissions', {
+        olderThan: {
+          timeofreport: last.timeofreport,
+          createdAt: last.createdAt,
+        },
+      })
       .then(({ data }) => {
         const { submissions: page, total } = data;
         this.setState(state => {
-          // A report filed in another tab shifts the server's page boundary;
-          // keeping each objectId once stops a row from showing twice.
+          // The cursor keeps pages disjoint, but a report filed while the
+          // list is paged is prepended as soon as it is saved. If its photo is
+          // older than the last row loaded, the next page returns it again, so
+          // keep each objectId once.
           const known = new Set(state.submissions.map(sub => sub.objectId));
           return {
             submissions: state.submissions.concat(
@@ -5560,6 +5584,43 @@ class Home extends React.Component {
       .catch(error => {
         this.setState({
           isPreviousSubmissionsLoading: false,
+        });
+        Home.handleAxiosError(error);
+      });
+  };
+
+  // Load the whole history at once, for the list's "Load all" button. The
+  // server answers with every submission, so the list is replaced rather than
+  // appended to: the response already contains the pages on screen.
+  loadAllPreviousSubmissions = () => {
+    if (this.state.isPreviousSubmissionsLoading) {
+      return;
+    }
+
+    this.setState({
+      isPreviousSubmissionsLoading: true,
+      isLoadingAllPreviousSubmissions: true,
+    });
+
+    axios
+      .post('/submissions/all')
+      .then(({ data }) => {
+        const { submissions, total, tasksSyncedAt } = data;
+        this.setState({
+          submissions,
+          previousSubmissionsTotal: total,
+          isPreviousSubmissionsLoading: false,
+          isLoadingAllPreviousSubmissions: false,
+          hasLoadedPreviousSubmissions: true,
+        });
+        writeCachedSubmissions(submissions, {
+          tasksCursor: tasksSyncedAt ?? null,
+        });
+      })
+      .catch(error => {
+        this.setState({
+          isPreviousSubmissionsLoading: false,
+          isLoadingAllPreviousSubmissions: false,
         });
         Home.handleAxiosError(error);
       });
@@ -5799,6 +5860,7 @@ class Home extends React.Component {
         isPreferencesOpen: false,
         isPreviousSubmissionsLoading: false,
         hasLoadedPreviousSubmissions: false,
+        isLoadingAllPreviousSubmissions: false,
         previousSubmissionsTotal: null,
         loginSuccessful: false,
         ...extraState,
@@ -7951,6 +8013,10 @@ class Home extends React.Component {
                           this.state.hasLoadedPreviousSubmissions
                         }
                         onLoadMore={this.loadMorePreviousSubmissions}
+                        isLoadingAll={
+                          this.state.isLoadingAllPreviousSubmissions
+                        }
+                        onLoadAll={this.loadAllPreviousSubmissions}
                         hasMore={
                           this.state.previousSubmissionsTotal !== null &&
                           this.state.submissions.length <

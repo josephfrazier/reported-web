@@ -23,6 +23,7 @@ describe('getSubmissionsWithTasks', () => {
   let stopParseServer;
   let withTasks;
   let withoutTasks;
+  let tlcTask;
 
   beforeAll(async () => {
     // The master key is passed for getSubmissions()'s listing query; the task
@@ -63,7 +64,7 @@ describe('getSubmissionsWithTasks', () => {
       await task.save();
       return task;
     };
-    await createTask({
+    tlcTask = await createTask({
       submission: withTasks,
       action: 'submit 311 complaint',
       case_id: 'TLC-12345',
@@ -128,7 +129,10 @@ describe('getSubmissionsWithTasks', () => {
     });
     const secondPage = await getSubmissionsWithTasks({
       authenticate,
-      skip: 1,
+      olderThan: {
+        timeofreport: withTasks.get('timeofreport'),
+        createdAt: withTasks.createdAt,
+      },
       limit: 1,
     });
 
@@ -146,7 +150,13 @@ describe('getSubmissionsWithTasks', () => {
   });
 
   test('answers a page past the end without asking Parse to join nothing', async () => {
-    const page = await getSubmissionsWithTasks({ authenticate, skip: 2 });
+    const page = await getSubmissionsWithTasks({
+      authenticate,
+      olderThan: {
+        timeofreport: withoutTasks.get('timeofreport'),
+        createdAt: withoutTasks.createdAt,
+      },
+    });
 
     expect(page).toEqual({ submissions: [], total: 2 });
   });
@@ -166,14 +176,13 @@ describe('getSubmissionsWithTasks', () => {
     task.set('case_id', 'TLC-99999');
     await task.save();
 
-    const { submissions: results, total } = await getSubmissionsWithTasks({
+    const { submissions } = await getSubmissionsWithTasks({
       authenticate,
       createdAtAfter: newer.createdAt,
     });
 
-    expect(results).toHaveLength(1);
-    expect(total).toBe(3);
-    expect(results[0]).toMatchObject({
+    expect(submissions).toHaveLength(1);
+    expect(submissions[0]).toMatchObject({
       objectId: newer.id,
       tasks: [
         {
@@ -186,11 +195,52 @@ describe('getSubmissionsWithTasks', () => {
   });
 
   test('returns an empty list when no rows are newer than createdAtAfter', async () => {
-    const { submissions } = await getSubmissionsWithTasks({
+    const page = await getSubmissionsWithTasks({
       authenticate,
       createdAtAfter: new Date(Date.now() + 60_000),
     });
 
-    expect(submissions).toEqual([]);
+    // The count is still the account's whole history.
+    expect(page).toEqual({ submissions: [], total: 3 });
+  });
+
+  test('refreshes older submissions whose tasks changed after tasksUpdatedAfter', async () => {
+    const cursor = new Date();
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    tlcTask.set('case_id', 'TLC-99999');
+    await tlcTask.save();
+
+    const Task = Parse.Object.extend('tasks');
+    const added = new Task();
+    added.set('submission', withoutTasks);
+    added.set('action', 'submit 311 illegal parking complaint');
+    added.set('case_id', 'NYPD-54321');
+    await added.save();
+
+    const { submissions, total } = await getSubmissionsWithTasks({
+      authenticate,
+      createdAtAfter: new Date(Date.now() + 60_000),
+      tasksUpdatedAfter: cursor,
+    });
+
+    expect(total).toBe(3);
+    expect(submissions.map(submission => submission.objectId)).toEqual([
+      withTasks.id,
+      withoutTasks.id,
+    ]);
+    expect(submissions[0].tasks).toContainEqual(
+      expect.objectContaining({ objectId: tlcTask.id, case_id: 'TLC-99999' }),
+    );
+    expect(submissions[1]).toMatchObject({
+      objectId: withoutTasks.id,
+      tasks: [
+        {
+          objectId: added.id,
+          action: 'submit 311 illegal parking complaint',
+          case_id: 'NYPD-54321',
+        },
+      ],
+    });
   });
 });

@@ -8,13 +8,19 @@ describe('submissionsCsv', () => {
     ]);
 
     expect(csv).toBe(
-      '﻿"objectId"\t"count"\t"note"\t"tasks"\n' +
+      '\uFEFF"objectId"\t"count"\t"note"\t"tasks"\n' +
         '"b"\t"1"\t""\t""\n' +
         '"a"\t""\t"null"\t"[{"id":1}]"',
     );
   });
 
-  test('returns only the BOM when there is nothing to write', () => {
-    expect(submissionsCsv([])).toBe('﻿');
+  test('keeps falsy values as cells instead of blanking them', () => {
+    const csv = submissionsCsv([
+      { count: 0, testify: false, note: '', missing: undefined },
+    ]);
+
+    expect(csv).toBe(
+      '\uFEFF"count"\t"testify"\t"note"\t"missing"\n"0"\t"false"\t""\t""',
+    );
   });
 });

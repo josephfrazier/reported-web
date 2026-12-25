@@ -4257,6 +4257,80 @@ describe('Home', () => {
     axiosPost.mockRestore();
   });
 
+  test('shows only the first page after a reload even when the cache holds everything', async () => {
+    await clearCachedSubmissions();
+    // A complete cache left by Load all: more rows than one page.
+    const cached = Array.from({ length: 101 }, (_, index) => {
+      const date = new Date(Date.UTC(2026, 0, 2, 0, 0, 101 - index));
+      return {
+        objectId: `cached-${index}`,
+        timeofreport: date.toISOString(),
+        createdAt: date.toISOString(),
+        tasks: [],
+      };
+    });
+    await writeCachedSubmissions(cached, {
+      tasksCursor: '2026-01-03T00:00:00.000Z',
+    });
+
+    let resolveSubmissions;
+    const axiosPost = jest.spyOn(axios, 'post').mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolveSubmissions = resolve;
+        }),
+    );
+
+    const homeRef = React.createRef();
+    const tree = renderHome({
+      initialState: { email: 'test@example.com', loginSuccessful: true },
+      homeRef,
+    });
+
+    renderer.act(() => {
+      homeRef.current.loadPreviousSubmissions();
+    });
+    await renderer.act(async () => {
+      await readCachedList();
+      await new Promise(resolve => setImmediate(resolve));
+    });
+
+    // The cached history fills the first page only, not the whole list.
+    expect(homeRef.current.state.submissions).toEqual(cached.slice(0, 100));
+
+    const fresh = {
+      objectId: 'fresh',
+      timeofreport: '2026-01-04T00:00:00.000Z',
+      createdAt: '2026-01-04T00:00:00.000Z',
+      tasks: [],
+    };
+    await renderer.act(async () => {
+      resolveSubmissions({
+        data: {
+          submissions: [fresh],
+          total: 102,
+          tasksSyncedAt: '2026-01-05T00:00:00.000Z',
+        },
+      });
+      await new Promise(resolve => setImmediate(resolve));
+    });
+
+    const merged = [fresh, ...cached];
+    expect(homeRef.current.state.submissions).toEqual(merged.slice(0, 100));
+    expect(homeRef.current.state.previousSubmissionsTotal).toBe(102);
+    expect(homeRef.current.getPreviousSubmissionsSummary()).toBe('100/102');
+    // The full history stays cached and synced for the next incremental read.
+    expect(await readCachedSubmissions()).toEqual({
+      submissions: merged,
+      complete: true,
+      cursor: '2026-01-04T00:00:00.000Z',
+      tasksCursor: '2026-01-05T00:00:00.000Z',
+    });
+
+    tree.unmount();
+    axiosPost.mockRestore();
+  });
+
   test('requests only rows created after the newest cached row and merges them', async () => {
     await clearCachedSubmissions();
     const cached = [

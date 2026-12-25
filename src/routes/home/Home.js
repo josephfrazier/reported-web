@@ -73,6 +73,7 @@ import {
   writeCachedSubmissions,
 } from './submissionsCache.js';
 import { mergeSubmissions } from './submissionsSync.js';
+import SUBMISSIONS_PAGE_SIZE from '../../submissionsPageSize.js';
 
 // The value is an object; the serialization (and the cookie's attributes)
 // live in src/homeStateCookie.js, which the server also uses to read and
@@ -2883,17 +2884,19 @@ class Home extends React.Component {
       return;
     }
 
-    // Show the cached submissions (if any) as soon as IndexedDB answers, then
-    // replace or extend them with the server's response. A later load or
-    // logout bumps the request id, so a stale result can't overwrite newer
-    // state.
+    // Show the first page of the cached submissions (if any) as soon as
+    // IndexedDB answers, then replace or extend them with the server's
+    // response. A complete cache can hold the whole history after Load all, so
+    // only its first page is shown; Load more and Load all fetch the rest. A
+    // later load or logout bumps the request id, so a stale result can't
+    // overwrite newer state.
     if (
       cached &&
       !this.state.hasLoadedPreviousSubmissions &&
       this.isLoggedIn()
     ) {
       this.setState({
-        submissions: cached.submissions,
+        submissions: cached.submissions.slice(0, SUBMISSIONS_PAGE_SIZE),
         hasLoadedPreviousSubmissions: true,
       });
     }
@@ -2924,13 +2927,16 @@ class Home extends React.Component {
         return;
       }
       const { submissions: serverSubmissions, tasksSyncedAt } = data;
-      const submissions = incremental
+      // An incremental sync brings the whole cached history up to date, but
+      // the visible list shows its first page: the rest is fetched by Load
+      // more or Load all.
+      const allSubmissions = incremental
         ? mergeSubmissions(cached.submissions, serverSubmissions)
         : serverSubmissions;
       const total =
-        typeof data.total === 'number' ? data.total : submissions.length;
+        typeof data.total === 'number' ? data.total : allSubmissions.length;
       this.setState({
-        submissions,
+        submissions: allSubmissions.slice(0, SUBMISSIONS_PAGE_SIZE),
         previousSubmissionsTotal: total,
         isPreviousSubmissionsLoading: false,
         hasLoadedPreviousSubmissions: true,
@@ -2938,8 +2944,8 @@ class Home extends React.Component {
       // A non-incremental response is the whole history only when it carried
       // every submission. A first page is not complete, so the next load
       // fetches page one again instead of asking only for newer rows.
-      writeCachedSubmissions(submissions, {
-        complete: incremental ? true : submissions.length >= total,
+      writeCachedSubmissions(allSubmissions, {
+        complete: incremental ? true : allSubmissions.length >= total,
         tasksCursor: tasksSyncedAt ?? cached?.tasksCursor ?? null,
       });
     } catch (error) {

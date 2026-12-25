@@ -2102,12 +2102,14 @@ describe('Home', () => {
       renderer.act(async () => {
         await new Promise(resolve => setTimeout(resolve, 50));
       });
+    const spinners = () => tree.root.findAllByProps({ role: 'progressbar' });
 
     await renderer.act(async () => {
       homeRef.current.handleAttachmentData({ attachmentData: photos });
     });
     await settle();
     expect(homeRef.current.state.isAlprLoading).toBe(true);
+    expect(spinners()).toHaveLength(1);
 
     // The first answer arrives; the second read is still out.
     renderer.act(() => {
@@ -2115,12 +2117,14 @@ describe('Home', () => {
     });
     await settle();
     expect(homeRef.current.state.isAlprLoading).toBe(true);
+    expect(spinners()).toHaveLength(1);
 
     renderer.act(() => {
       answerBySize[sizes[1]]();
     });
     await settle();
     expect(homeRef.current.state.isAlprLoading).toBe(false);
+    expect(spinners()).toHaveLength(0);
 
     axiosGet.mockRestore();
     axiosPost.mockRestore();

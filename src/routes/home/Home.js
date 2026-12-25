@@ -40,7 +40,6 @@ import { ToastContainer, toast } from 'react-toastify';
 import toastifyStyles from 'react-toastify/dist/ReactToastify.css';
 import { zip } from 'zip-array';
 import PolygonLookup from 'polygon-lookup';
-import CircularProgress from '@mui/material/CircularProgress';
 
 import marx from 'marx-css/css/marx.css';
 import usStateNames, { licenseStateName } from '../../usStateNames.js';
@@ -4525,7 +4524,11 @@ class Home extends React.Component {
                           <label htmlFor="plate" ref={this.plateLabelRef}>
                             License/Medallion:
                             {this.state.isAlprLoading && (
-                              <CircularProgress size="1em" />
+                              <span
+                                className={homeStyles.spinner}
+                                role="progressbar"
+                                aria-label="Reading license plate"
+                              />
                             )}
                             <div
                               style={{

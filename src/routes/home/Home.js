@@ -73,6 +73,7 @@ import {
   writeCachedSubmissions,
 } from './submissionsCache.js';
 import { mergeSubmissions } from './submissionsSync.js';
+import SUBMISSIONS_PAGE_SIZE from '../../submissionsPageSize.js';
 
 // The value is an object; the serialization (and the cookie's attributes)
 // live in src/homeStateCookie.js, which the server also uses to read and
@@ -1283,7 +1284,11 @@ class Home extends React.Component {
       isUserInfoSaving: false,
       isSubmitting: false,
       isPreviousSubmissionsLoading: false,
+      isLoadingAllPreviousSubmissions: false,
       hasLoadedPreviousSubmissions: false,
+      // How many submissions the account has in all, once a page has been
+      // fetched; null until then. See loadPreviousSubmissions.
+      previousSubmissionsTotal: null,
       allPlateData: null,
       vehicleInfoComponent: null,
       violationSummaryComponent: null,
@@ -1610,14 +1615,21 @@ class Home extends React.Component {
             // page load before the background fetch replaces the cached list.
             removeCachedSubmission(objectId);
 
-            this.setState(
-              state => ({
-                submissions: state.submissions.filter(
-                  sub => sub.objectId !== objectId,
-                ),
-              }),
-              resolve,
-            );
+            this.setState(state => {
+              const submissions = state.submissions.filter(
+                sub => sub.objectId !== objectId,
+              );
+              const removed = submissions.length < state.submissions.length;
+              return {
+                submissions,
+                // The deleted row is gone from the account too, so the
+                // loaded/total pair stays honest.
+                previousSubmissionsTotal:
+                  removed && state.previousSubmissionsTotal !== null
+                    ? state.previousSubmissionsTotal - 1
+                    : state.previousSubmissionsTotal,
+              };
+            }, resolve);
           }),
       );
 
@@ -2872,49 +2884,70 @@ class Home extends React.Component {
       return;
     }
 
-    // Show the cached submissions (if any) as soon as IndexedDB answers, then
-    // replace or extend them with the server's response. A later load or
-    // logout bumps the request id, so a stale result can't overwrite newer
-    // state.
+    // Show the first page of the cached submissions (if any) as soon as
+    // IndexedDB answers, then replace or extend them with the server's
+    // response. A complete cache can hold the whole history after Load all, so
+    // only its first page is shown; Load more and Load all fetch the rest. A
+    // later load or logout bumps the request id, so a stale result can't
+    // overwrite newer state.
     if (
       cached &&
       !this.state.hasLoadedPreviousSubmissions &&
       this.isLoggedIn()
     ) {
       this.setState({
-        submissions: cached.submissions,
+        submissions: cached.submissions.slice(0, SUBMISSIONS_PAGE_SIZE),
         hasLoadedPreviousSubmissions: true,
       });
     }
 
-    // A complete cache only needs rows created after its stored cursor; an
-    // incomplete cache or one without a usable cursor fetches the full list.
+    // A complete cache only needs rows created after its stored cursor and
+    // submissions whose tasks changed since its last sync (`tasksUpdatedAfter`);
+    // an incomplete cache, or one missing either cursor, fetches the first
+    // page.
     const createdAtAfter = cached && cached.complete ? cached.cursor : null;
-    const incremental = Boolean(createdAtAfter);
+    const tasksUpdatedAfter =
+      cached && cached.complete ? cached.tasksCursor : null;
+    const incremental = Boolean(createdAtAfter && tasksUpdatedAfter);
 
-    // No body: the route reads none (only the optional `createdAtAfter` query
-    // param). It authenticates with the session cookie and answers with this
-    // reader's submissions. Handing it the form's state meant sending
-    // everything in it, files included, for a request that uses none of it.
+    // No body: the route reads none (only the optional `createdAtAfter` and
+    // `tasksUpdatedAfter` query params). It authenticates with the session
+    // cookie and answers with this reader's submissions. Handing it the form's
+    // state meant sending everything in it, files included, for a request that
+    // uses none of it.
     try {
       const { data } = await axios.post(
         '/submissions',
         undefined,
-        incremental ? { params: { createdAtAfter } } : undefined,
+        incremental
+          ? { params: { createdAtAfter, tasksUpdatedAfter } }
+          : undefined,
       );
       if (cacheRequestId !== this.previousSubmissionsCacheRequestId) {
         return;
       }
-      const { submissions: serverSubmissions } = data;
-      const submissions = incremental
+      const { submissions: serverSubmissions, tasksSyncedAt } = data;
+      // An incremental sync brings the whole cached history up to date, but
+      // the visible list shows its first page: the rest is fetched by Load
+      // more or Load all.
+      const allSubmissions = incremental
         ? mergeSubmissions(cached.submissions, serverSubmissions)
         : serverSubmissions;
+      const total =
+        typeof data.total === 'number' ? data.total : allSubmissions.length;
       this.setState({
-        submissions,
+        submissions: allSubmissions.slice(0, SUBMISSIONS_PAGE_SIZE),
+        previousSubmissionsTotal: total,
         isPreviousSubmissionsLoading: false,
         hasLoadedPreviousSubmissions: true,
       });
-      writeCachedSubmissions(submissions);
+      // A non-incremental response is the whole history only when it carried
+      // every submission. A first page is not complete, so the next load
+      // fetches page one again instead of asking only for newer rows.
+      writeCachedSubmissions(allSubmissions, {
+        complete: incremental ? true : allSubmissions.length >= total,
+        tasksCursor: tasksSyncedAt ?? cached?.tasksCursor ?? null,
+      });
     } catch (error) {
       if (cacheRequestId !== this.previousSubmissionsCacheRequestId) {
         return;
@@ -2924,6 +2957,104 @@ class Home extends React.Component {
       });
       Home.handleAxiosError(error);
     }
+  };
+
+  // Append the next page of the previous submissions. The list's length is
+  // the page's starting row: every submission it holds is on the server too.
+  loadMorePreviousSubmissions = () => {
+    const {
+      submissions,
+      previousSubmissionsTotal,
+      isPreviousSubmissionsLoading,
+    } = this.state;
+
+    if (
+      isPreviousSubmissionsLoading ||
+      (previousSubmissionsTotal !== null &&
+        submissions.length >= previousSubmissionsTotal)
+    ) {
+      return;
+    }
+
+    // The last row the list holds is the cursor: the server returns the rows
+    // that sort after it, so a report filed between pages cannot shift the
+    // boundary.
+    const last = submissions[submissions.length - 1];
+    if (!last) {
+      return;
+    }
+
+    this.setState({
+      isPreviousSubmissionsLoading: true,
+    });
+
+    axios
+      .post('/submissions', {
+        olderThan: {
+          timeofreport: last.timeofreport,
+          createdAt: last.createdAt,
+        },
+      })
+      .then(({ data }) => {
+        const { submissions: page, total } = data;
+        this.setState(state => {
+          // The cursor keeps pages disjoint, but a report filed while the
+          // list is paged is prepended as soon as it is saved. If its photo is
+          // older than the last row loaded, the next page returns it again, so
+          // keep each objectId once.
+          const known = new Set(state.submissions.map(sub => sub.objectId));
+          return {
+            submissions: state.submissions.concat(
+              page.filter(sub => !known.has(sub.objectId)),
+            ),
+            previousSubmissionsTotal: total,
+            isPreviousSubmissionsLoading: false,
+          };
+        });
+      })
+      .catch(error => {
+        this.setState({
+          isPreviousSubmissionsLoading: false,
+        });
+        Home.handleAxiosError(error);
+      });
+  };
+
+  // Load the whole history at once, for the list's "Load all" button. The
+  // server answers with every submission, so the list is replaced rather than
+  // appended to: the response already contains the pages on screen.
+  loadAllPreviousSubmissions = () => {
+    if (this.state.isPreviousSubmissionsLoading) {
+      return;
+    }
+
+    this.setState({
+      isPreviousSubmissionsLoading: true,
+      isLoadingAllPreviousSubmissions: true,
+    });
+
+    axios
+      .post('/submissions/all')
+      .then(({ data }) => {
+        const { submissions, total, tasksSyncedAt } = data;
+        this.setState({
+          submissions,
+          previousSubmissionsTotal: total,
+          isPreviousSubmissionsLoading: false,
+          isLoadingAllPreviousSubmissions: false,
+          hasLoadedPreviousSubmissions: true,
+        });
+        writeCachedSubmissions(submissions, {
+          tasksCursor: tasksSyncedAt ?? null,
+        });
+      })
+      .catch(error => {
+        this.setState({
+          isPreviousSubmissionsLoading: false,
+          isLoadingAllPreviousSubmissions: false,
+        });
+        Home.handleAxiosError(error);
+      });
   };
 
   openAuthModal = (tab = 'login') => {
@@ -3124,6 +3255,8 @@ class Home extends React.Component {
         isPreferencesOpen: false,
         isPreviousSubmissionsLoading: false,
         hasLoadedPreviousSubmissions: false,
+        isLoadingAllPreviousSubmissions: false,
+        previousSubmissionsTotal: null,
         loginSuccessful: false,
         ...extraState,
       },
@@ -3199,10 +3332,19 @@ class Home extends React.Component {
   getPreviousSubmissionsSummary = () => {
     const {
       submissions,
+      previousSubmissionsTotal,
       isPreviousSubmissionsLoading,
       hasLoadedPreviousSubmissions,
       isLoadPreviousSubmissionsEnabled,
     } = this.state;
+
+    if (previousSubmissionsTotal !== null) {
+      // The loaded count and the account's total, so "Load more" shows what
+      // is left to walk through. An empty history reads as a plain 0.
+      return previousSubmissionsTotal === 0
+        ? 0
+        : `${submissions.length}/${previousSubmissionsTotal}`;
+    }
 
     if (submissions.length > 0) {
       // Cached submissions may be visible while the fresh list loads in the
@@ -4165,6 +4307,12 @@ class Home extends React.Component {
                               submissions: [submission].concat(
                                 state.submissions,
                               ),
+                              // The new report is part of the account's total
+                              // now; keep the summary's pair honest.
+                              previousSubmissionsTotal:
+                                state.previousSubmissionsTotal === null
+                                  ? null
+                                  : state.previousSubmissionsTotal + 1,
                               allPlateData: null,
                               plateDataByAttachmentName: {},
                               vehicleInfoComponent: null,
@@ -4796,6 +4944,16 @@ class Home extends React.Component {
                         isLoading={this.state.isPreviousSubmissionsLoading}
                         hasLoadedPreviousSubmissions={
                           this.state.hasLoadedPreviousSubmissions
+                        }
+                        onLoadMore={this.loadMorePreviousSubmissions}
+                        isLoadingAll={
+                          this.state.isLoadingAllPreviousSubmissions
+                        }
+                        onLoadAll={this.loadAllPreviousSubmissions}
+                        hasMore={
+                          this.state.previousSubmissionsTotal !== null &&
+                          this.state.submissions.length <
+                            this.state.previousSubmissionsTotal
                         }
                       />
                     )}

@@ -68,7 +68,6 @@
     "prop-types": "^15.6.2",
     "query-string": "^9.5.1",
     "react": "^16.5.2",
-    "react-csv": "^2.2.2",
     "react-dom": "^16.5.2",
     "react-google-maps": "^9.4.5",
     "react-loadable": "^5.4.0",

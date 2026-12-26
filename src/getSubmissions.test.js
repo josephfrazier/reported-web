@@ -8,7 +8,10 @@
  */
 
 import Parse from 'parse/node';
-import getSubmissions, { parseCreatedAtAfterParam } from './getSubmissions.js';
+import getSubmissions, {
+  parseCreatedAtAfterParam,
+  parseTasksUpdatedAfterParam,
+} from './getSubmissions.js';
 import startRealParseServer from './testUtils/realParseServer.js';
 
 jest.setTimeout(30000);
@@ -26,6 +29,7 @@ describe('getSubmissions', () => {
   let emailOnlySubmission;
   let pointerAccount;
   let pointerOnlySubmission;
+  let refreshedSubmission;
 
   beforeAll(async () => {
     // getSubmissions() lists with the master key, because submissions made by
@@ -67,6 +71,7 @@ describe('getSubmissions', () => {
     });
     const s2 = await create({ timeofreport: '2026-09-03T14:58:00.000Z' });
     labelsById = { [f1.id]: 'F1', [f2.id]: 'F2', [s1.id]: 'S1', [s2.id]: 'S2' };
+    refreshedSubmission = s1;
 
     // The mobile clients create accounts whose username is not the address
     // that ends up on their reports (their email is). This is one of those
@@ -104,10 +109,7 @@ describe('getSubmissions', () => {
   afterAll(() => stopParseServer());
 
   test('sorts by photo time, breaking ties by when they were submitted', async () => {
-    const results = await getSubmissions({
-      req: { body: { email: username } },
-      authenticate,
-    });
+    const { results, total } = await getSubmissions({ authenticate });
 
     // F1 and F2 both have a photo timestamp of 3:00 PM; F2 was created after
     // F1, so F2 must come first. The same holds for S2/S1 at 2:58 PM.
@@ -118,11 +120,65 @@ describe('getSubmissions', () => {
       'S2',
       'S1',
     ]);
+    expect(total).toBe(4);
+  });
+
+  test('pages from the last row it has, not an offset', async () => {
+    const firstPage = await getSubmissions({ authenticate, limit: 2 });
+    const last = firstPage.results[1];
+    const secondPage = await getSubmissions({
+      authenticate,
+      olderThan: {
+        timeofreport: last.get('timeofreport'),
+        createdAt: last.createdAt,
+      },
+      limit: 2,
+    });
+
+    expect(firstPage.results.map(result => labelsById[result.id])).toEqual([
+      'F2',
+      'F1',
+    ]);
+    expect(secondPage.results.map(result => labelsById[result.id])).toEqual([
+      'S2',
+      'S1',
+    ]);
+    // count() ignores the page's cursor and limit, so every page still knows
+    // how much history there is.
+    expect(firstPage.total).toBe(4);
+    expect(secondPage.total).toBe(4);
+  });
+
+  test('a report filed between pages does not shift the next page', async () => {
+    const firstPage = await getSubmissions({ authenticate, limit: 2 });
+    const last = firstPage.results[1];
+
+    // Newest createdAt within the 3:00 PM photo time, so it sorts onto the
+    // first page, not into the second.
+    const inserted = new (Parse.Object.extend('submission'))();
+    inserted.set('Username', username);
+    inserted.set('timeofreport', new Date('2026-09-03T15:00:00.000Z'));
+    await inserted.save();
+
+    const secondPage = await getSubmissions({
+      authenticate,
+      olderThan: {
+        timeofreport: last.get('timeofreport'),
+        createdAt: last.createdAt,
+      },
+      limit: 2,
+    });
+
+    expect(secondPage.results.map(result => labelsById[result.id])).toEqual([
+      'S2',
+      'S1',
+    ]);
+    // The new row is part of the total, but not of this page.
+    expect(secondPage.total).toBe(5);
   });
 
   test("matches the account's email as well as its username", async () => {
-    const results = await getSubmissions({
-      req: { body: {} },
+    const { results, total } = await getSubmissions({
       authenticate: () => Promise.resolve({ user: emailAccount }),
     });
 
@@ -130,17 +186,18 @@ describe('getSubmissions', () => {
     // above use a different address, and emailAccount's username (which no
     // submission carries) must not matter.
     expect(results.map(result => result.id)).toEqual([emailOnlySubmission.id]);
+    expect(total).toBe(1);
   });
 
   test('matches a submission by its user pointer when it has no address fields', async () => {
-    const results = await getSubmissions({
-      req: { body: {} },
+    const { results, total } = await getSubmissions({
       authenticate: () => Promise.resolve({ user: pointerAccount }),
     });
 
     expect(results.map(result => result.id)).toEqual([
       pointerOnlySubmission.id,
     ]);
+    expect(total).toBe(1);
   });
 
   test('returns only submissions created at or after createdAtAfter', async () => {
@@ -154,7 +211,7 @@ describe('getSubmissions', () => {
     latest.set('timeofreport', new Date('2026-09-01T00:00:00.000Z'));
     await latest.save();
 
-    const results = await getSubmissions({
+    const { results } = await getSubmissions({
       authenticate,
       createdAtAfter: latest.createdAt,
     });
@@ -163,12 +220,74 @@ describe('getSubmissions', () => {
   });
 
   test('returns no submissions when createdAtAfter is after every row', async () => {
-    const results = await getSubmissions({
+    const { results } = await getSubmissions({
       authenticate,
       createdAtAfter: new Date(Date.now() + 60_000),
     });
 
     expect(results).toEqual([]);
+  });
+
+  test('returns the reporter submissions whose tasks changed after tasksUpdatedAfter', async () => {
+    const Task = Parse.Object.extend('tasks');
+    const task = new Task();
+    task.set('submission', refreshedSubmission);
+    task.set('case_id', 'TLC-1');
+    await task.save();
+
+    // A task on another reporter's submission must not bring that submission
+    // back, even though tasks carry no ACL.
+    const otherTask = new Task();
+    otherTask.set('submission', emailOnlySubmission);
+    otherTask.set('case_id', 'TLC-OTHER');
+    await otherTask.save();
+
+    const cursor = new Date();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    task.set('case_id', 'TLC-2');
+    await task.save();
+    otherTask.set('case_id', 'TLC-OTHER-2');
+    await otherTask.save();
+
+    const { results, total } = await getSubmissions({
+      authenticate,
+      createdAtAfter: new Date(Date.now() + 60_000),
+      tasksUpdatedAfter: cursor,
+    });
+
+    expect(results.map(result => result.id)).toEqual([refreshedSubmission.id]);
+    expect(total).toBe(6);
+  });
+
+  test('combines newer rows with submissions whose tasks changed', async () => {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const Submission = Parse.Object.extend('submission');
+    const created = new Submission();
+    created.set('Username', username);
+    created.set('timeofreport', new Date('2026-09-04T00:00:00.000Z'));
+    await created.save();
+
+    const tasksUpdatedAfter = new Date(Date.now() - 60_000);
+    const { results, total } = await getSubmissions({
+      authenticate,
+      createdAtAfter: created.createdAt,
+      tasksUpdatedAfter,
+    });
+
+    expect(results.map(result => result.id)).toEqual([
+      created.id,
+      refreshedSubmission.id,
+    ]);
+    expect(total).toBe(7);
+
+    // A row returned by both queries appears once.
+    const all = await getSubmissions({
+      authenticate,
+      createdAtAfter: new Date(0),
+      tasksUpdatedAfter,
+    });
+    expect(all.results).toHaveLength(7);
+    expect(new Set(all.results.map(result => result.id)).size).toBe(7);
   });
 });
 
@@ -188,6 +307,27 @@ describe('parseCreatedAtAfterParam', () => {
     value => {
       expect(() => parseCreatedAtAfterParam(value)).toThrow(
         'Query parameter "createdAtAfter" must be an ISO 8601 timestamp.',
+      );
+    },
+  );
+});
+
+describe('parseTasksUpdatedAfterParam', () => {
+  test('returns null when absent', () => {
+    expect(parseTasksUpdatedAfterParam(undefined)).toBeNull();
+  });
+
+  test('parses an ISO timestamp', () => {
+    expect(parseTasksUpdatedAfterParam('2026-09-03T15:00:00.000Z')).toEqual(
+      new Date('2026-09-03T15:00:00.000Z'),
+    );
+  });
+
+  test.each([null, '', '  ', 'not a date', ['2026-09-03']])(
+    'rejects invalid value %p',
+    value => {
+      expect(() => parseTasksUpdatedAfterParam(value)).toThrow(
+        'Query parameter "tasksUpdatedAfter" must be an ISO 8601 timestamp.',
       );
     },
   );

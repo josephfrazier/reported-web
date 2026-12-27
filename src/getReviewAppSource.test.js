@@ -15,7 +15,7 @@ describe('getReviewAppSource', () => {
       url: 'https://github.com/josephfrazier/reported-web/pull/1046',
       label: 'PR #1046 (review-app-source-link)',
       branch: 'review-app-source-link',
-      prNumber: '1046',
+      prUrl: 'https://github.com/josephfrazier/reported-web/pull/1046',
     });
   });
 
@@ -23,7 +23,7 @@ describe('getReviewAppSource', () => {
     expect(getReviewAppSource({ HEROKU_PR_NUMBER: '1046' })).toEqual({
       url: 'https://github.com/josephfrazier/reported-web/pull/1046',
       label: 'PR #1046',
-      prNumber: '1046',
+      prUrl: 'https://github.com/josephfrazier/reported-web/pull/1046',
     });
   });
 

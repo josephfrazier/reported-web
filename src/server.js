@@ -100,7 +100,7 @@ const {
   url: reviewAppUrl,
   label: reviewAppLabel,
   branch: reviewAppBranch,
-  prNumber: reviewAppPrNumber,
+  prUrl: reviewAppPrUrl,
 } = getReviewAppSource() || {};
 
 // Sentry runs in production deployments only (see src/config.js). The
@@ -123,7 +123,7 @@ if (config.sentry.enabled) {
   });
   const reviewAppFields = reviewAppSentryFields({
     branch: reviewAppBranch,
-    prNumber: reviewAppPrNumber,
+    prUrl: reviewAppPrUrl,
   });
   if (Object.keys(reviewAppFields).length > 0) {
     // Tags show on issues. Attributes show on Sentry Logs.
@@ -895,7 +895,7 @@ app.get('/{*splat}', async (req, res, next) => {
       reviewAppUrl,
       reviewAppLabel,
       reviewAppBranch,
-      reviewAppPrNumber,
+      reviewAppPrUrl,
       // The session cookie is HttpOnly, so the client cannot read it; this is
       // how hydration learns the request was logged in.
       sessionPresent,

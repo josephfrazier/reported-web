@@ -45,7 +45,7 @@ if (!__DEV__ && window.App.sentryDsn) {
   });
   const reviewAppFields = reviewAppSentryFields({
     branch: window.App.reviewAppBranch,
-    prNumber: window.App.reviewAppPrNumber,
+    prUrl: window.App.reviewAppPrUrl,
   });
   if (Object.keys(reviewAppFields).length > 0) {
     // Tags show on issues. Attributes show on Sentry Logs.

@@ -4,22 +4,23 @@
 //
 // HEROKU_PR_NUMBER is set only when Heroku created the review app
 // automatically, so fall back to the branch it tracks when it's missing.
-// Sentry uses `branch` and `prNumber` for its review app scope.
+// Sentry uses `branch` and `prUrl` for its review app scope.
 const GITHUB_REPO_URL = 'https://github.com/josephfrazier/reported-web';
 
 export default function getReviewAppSource(
   { HEROKU_PR_NUMBER, HEROKU_BRANCH } = process.env,
 ) {
   if (HEROKU_PR_NUMBER) {
+    const prUrl = `${GITHUB_REPO_URL}/pull/${HEROKU_PR_NUMBER}`;
     return {
-      url: `${GITHUB_REPO_URL}/pull/${HEROKU_PR_NUMBER}`,
+      url: prUrl,
       // Name the branch too: the PR number alone doesn't say which branch a
       // review app is tracking, and Heroku provides both.
       label: HEROKU_BRANCH
         ? `PR #${HEROKU_PR_NUMBER} (${HEROKU_BRANCH})`
         : `PR #${HEROKU_PR_NUMBER}`,
       ...(HEROKU_BRANCH && { branch: HEROKU_BRANCH }),
-      prNumber: HEROKU_PR_NUMBER,
+      prUrl,
     };
   }
 

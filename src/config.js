@@ -60,5 +60,13 @@ module.exports = {
   sentry: {
     // The DSN is public by design; the client bundle carries it too.
     dsn: process.env.SENTRY_DSN,
+    // Sentry receives logs from production deployments only. Heroku sets
+    // `NODE_ENV=production` for production and review apps. A local run keeps
+    // its console output in the terminal. Webpack replaces
+    // `process.env.NODE_ENV` with the build mode, so read the runtime value
+    // through `global`.
+    enabled:
+      Boolean(process.env.SENTRY_DSN) &&
+      global.process.env.NODE_ENV === 'production',
   },
 };

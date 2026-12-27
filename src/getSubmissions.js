@@ -1,11 +1,7 @@
 import Parse from 'parse/node';
 
 import accountIdentifiers from './accountIdentifiers.js';
-
-// How many submissions a page of the Previous Submissions list holds. The
-// server fixes the page size so a client cannot ask for the whole history at
-// once (see the /submissions route).
-const SUBMISSIONS_PAGE_SIZE = 100;
+import SUBMISSIONS_PAGE_SIZE from './submissionsPageSize.js';
 
 const parseTimestampParam = (name, value) => {
   if (value === undefined) {

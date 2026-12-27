@@ -92,15 +92,17 @@ if (commitHash === 'unknown') {
   }
 }
 
-// Errors, unhandled rejections, and console logs go to Sentry. This must
-// run before the unhandledRejection handler below, so that Sentry's own
-// listener captures the rejection before that handler ends the process.
-if (config.sentry.dsn) {
+// Sentry runs in production deployments only (see src/config.js). The
+// webpack dev server loads this module in its own process. Its watcher
+// errors could reach Sentry through the console integration. This init must
+// run before the unhandledRejection handler below. Sentry's listener then
+// captures the rejection before that handler ends the process.
+if (config.sentry.enabled) {
   Sentry.init({
     dsn: config.sentry.dsn,
     // The build pins the release so it matches the uploaded source maps.
     release: process.env.SENTRY_RELEASE || commitHash,
-    environment: process.env.NODE_ENV || 'development',
+    environment: 'production',
     integrations: defaultIntegrations => [
       ...defaultIntegrations,
       Sentry.consoleLoggingIntegration({
@@ -319,7 +321,7 @@ app.post(
     limit: '1mb',
   }),
   (req, res) => {
-    if (!config.sentry.dsn) {
+    if (!config.sentry.enabled) {
       res.sendStatus(404);
       return;
     }
@@ -872,7 +874,7 @@ app.get('/{*splat}', async (req, res, next) => {
     data.app = {
       apiUrl: config.api.clientUrl,
       commitHash,
-      sentryDsn: config.sentry.dsn,
+      sentryDsn: config.sentry.enabled ? config.sentry.dsn : undefined,
       parseServerUrl: PARSE_SERVER_URL,
       showParseServerBanner,
       reviewAppUrl,

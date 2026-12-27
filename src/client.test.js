@@ -36,6 +36,28 @@ function flushPromises() {
   return new Promise(resolve => setTimeout(resolve, 0));
 }
 
+function loadClientWith({ dev, sentryDsn }) {
+  // eslint-disable-next-line no-underscore-dangle
+  const previousDev = global.__DEV__;
+  // eslint-disable-next-line no-underscore-dangle
+  global.__DEV__ = dev;
+  window.App = { sentryDsn };
+  let sentry;
+  try {
+    jest.isolateModules(() => {
+      // eslint-disable-next-line global-require
+      sentry = require('@sentry/browser');
+      // eslint-disable-next-line global-require
+      require('./client.js');
+    });
+  } finally {
+    // eslint-disable-next-line no-underscore-dangle
+    global.__DEV__ = previousDev;
+    window.App = {};
+  }
+  return sentry;
+}
+
 beforeAll(async () => {
   // The webpack build replaces `process.env.BROWSER` with `true` in the
   // client bundle, and `src/history.js` creates the browser history only
@@ -81,4 +103,27 @@ test('handles a location change after the initial render', async () => {
   );
   expect(ReactDOM.render).toHaveBeenCalledTimes(1);
   expect(ReactDOM.hydrate).not.toHaveBeenCalled();
+});
+
+test('keeps a development build out of Sentry when the server sends a DSN', () => {
+  const sentry = loadClientWith({
+    dev: true,
+    sentryDsn: 'https://public@example.com/1',
+  });
+
+  expect(sentry.init).not.toHaveBeenCalled();
+});
+
+test('initializes Sentry in a production build when the server sends a DSN', () => {
+  const sentry = loadClientWith({
+    dev: false,
+    sentryDsn: 'https://public@example.com/1',
+  });
+
+  expect(sentry.init).toHaveBeenCalledWith(
+    expect.objectContaining({
+      dsn: 'https://public@example.com/1',
+      environment: 'production',
+    }),
+  );
 });

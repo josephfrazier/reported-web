@@ -22,14 +22,16 @@ import history from './history.js';
 import updateMeta from './DOMUtils.js';
 import router from './router.js';
 
-// Errors, unhandled rejections, and console logs go to Sentry. The DSN is
-// public by design (it ships in this bundle); leave it unset to disable.
-if (window.App.sentryDsn) {
+// Sentry receives errors, unhandled rejections, and console logs in
+// production builds only. A development build keeps its console output in
+// the browser. The DSN is public by design (it ships in this bundle); leave
+// it unset to disable.
+if (!__DEV__ && window.App.sentryDsn) {
   Sentry.init({
     dsn: window.App.sentryDsn,
     // The build pins the release so it matches the uploaded source maps.
     release: process.env.SENTRY_RELEASE || window.App.commitHash,
-    environment: __DEV__ ? 'development' : 'production',
+    environment: 'production',
     // Content blockers drop requests to Sentry's own domain, so the SDK
     // sends its envelopes through this app instead (src/server.js).
     tunnel: '/monitoring',

@@ -20,6 +20,7 @@ import App from './components/App.js';
 import createFetch from './createFetch.js';
 import history from './history.js';
 import updateMeta from './DOMUtils.js';
+import reviewAppSentryFields from './reviewAppSentryFields.js';
 import router from './router.js';
 
 // Sentry receives errors, unhandled rejections, and console logs in
@@ -42,6 +43,15 @@ if (!__DEV__ && window.App.sentryDsn) {
       }),
     ],
   });
+  const reviewAppFields = reviewAppSentryFields({
+    branch: window.App.reviewAppBranch,
+    prNumber: window.App.reviewAppPrNumber,
+  });
+  if (Object.keys(reviewAppFields).length > 0) {
+    // Tags show on issues. Attributes show on Sentry Logs.
+    Sentry.getGlobalScope().setTags(reviewAppFields);
+    Sentry.getGlobalScope().setAttributes(reviewAppFields);
+  }
 }
 
 // Parse cookies from document.cookie into a plain object. This must be in

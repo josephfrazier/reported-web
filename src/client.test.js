@@ -24,11 +24,18 @@ jest.mock('react-dom', () => ({
   },
 }));
 
-jest.mock('@sentry/browser', () => ({
-  __esModule: true,
-  init: jest.fn(),
-  consoleLoggingIntegration: jest.fn(),
-}));
+jest.mock('@sentry/browser', () => {
+  const scope = {
+    setTags: jest.fn(),
+    setAttributes: jest.fn(),
+  };
+  return {
+    __esModule: true,
+    init: jest.fn(),
+    consoleLoggingIntegration: jest.fn(),
+    getGlobalScope: jest.fn(() => scope),
+  };
+});
 
 let history;
 
@@ -36,12 +43,17 @@ function flushPromises() {
   return new Promise(resolve => setTimeout(resolve, 0));
 }
 
-function loadClientWith({ dev, sentryDsn }) {
+function loadClientWith({
+  dev,
+  sentryDsn,
+  reviewAppBranch,
+  reviewAppPrNumber,
+}) {
   // eslint-disable-next-line no-underscore-dangle
   const previousDev = global.__DEV__;
   // eslint-disable-next-line no-underscore-dangle
   global.__DEV__ = dev;
-  window.App = { sentryDsn };
+  window.App = { sentryDsn, reviewAppBranch, reviewAppPrNumber };
   let sentry;
   try {
     jest.isolateModules(() => {
@@ -126,4 +138,23 @@ test('initializes Sentry in a production build when the server sends a DSN', () 
       environment: 'production',
     }),
   );
+  expect(sentry.getGlobalScope().setTags).not.toHaveBeenCalled();
+});
+
+test('tags a review app in Sentry with its branch and PR number', () => {
+  const sentry = loadClientWith({
+    dev: false,
+    sentryDsn: 'https://public@example.com/1',
+    reviewAppBranch: 'sentry-review-app-tags',
+    reviewAppPrNumber: '1246',
+  });
+
+  expect(sentry.getGlobalScope().setTags).toHaveBeenCalledWith({
+    heroku_branch: 'sentry-review-app-tags',
+    heroku_pr: '1246',
+  });
+  expect(sentry.getGlobalScope().setAttributes).toHaveBeenCalledWith({
+    heroku_branch: 'sentry-review-app-tags',
+    heroku_pr: '1246',
+  });
 });

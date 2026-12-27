@@ -69,6 +69,7 @@ import chunks from './chunk-manifest.json'; // eslint-disable-line import/no-unr
 import config from './config.js';
 import readLicenseViaALPR from './alpr.js';
 import getReviewAppSource from './getReviewAppSource.js';
+import reviewAppSentryFields from './reviewAppSentryFields.js';
 import { relayEnvelope } from './sentryTunnel.js';
 import requestLogging from './requestLogging.js';
 import createJobQueue from './potholes/jobQueue.js';
@@ -92,15 +93,27 @@ if (commitHash === 'unknown') {
   }
 }
 
-// Errors, unhandled rejections, and console logs go to Sentry. This must
-// run before the unhandledRejection handler below, so that Sentry's own
-// listener captures the rejection before that handler ends the process.
-if (config.sentry.dsn) {
+// The pull request or branch this deployment came from. Heroku sets these
+// config vars on review apps only, so production and local runs have no
+// source. The banner links to it. Sentry tags the review app with it.
+const {
+  url: reviewAppUrl,
+  label: reviewAppLabel,
+  branch: reviewAppBranch,
+  prUrl: reviewAppPrUrl,
+} = getReviewAppSource() || {};
+
+// Sentry runs in production deployments only (see src/config.js). The
+// webpack dev server loads this module in its own process. Its watcher
+// errors could reach Sentry through the console integration. This init must
+// run before the unhandledRejection handler below. Sentry's listener then
+// captures the rejection before that handler ends the process.
+if (config.sentry.enabled) {
   Sentry.init({
     dsn: config.sentry.dsn,
     // The build pins the release so it matches the uploaded source maps.
     release: process.env.SENTRY_RELEASE || commitHash,
-    environment: process.env.NODE_ENV || 'development',
+    environment: 'production',
     integrations: defaultIntegrations => [
       ...defaultIntegrations,
       Sentry.consoleLoggingIntegration({
@@ -108,6 +121,15 @@ if (config.sentry.dsn) {
       }),
     ],
   });
+  const reviewAppFields = reviewAppSentryFields({
+    branch: reviewAppBranch,
+    prUrl: reviewAppPrUrl,
+  });
+  if (Object.keys(reviewAppFields).length > 0) {
+    // Tags show on issues. Attributes show on Sentry Logs.
+    Sentry.getGlobalScope().setTags(reviewAppFields);
+    Sentry.getGlobalScope().setAttributes(reviewAppFields);
+  }
 }
 
 process.on('unhandledRejection', (reason, p) => {
@@ -164,11 +186,6 @@ const potholesUnlimitedEmails = (POTHOLES_UNLIMITED_EMAILS || '')
   .map(email => email.trim().toLowerCase())
   .filter(Boolean);
 const potholesQueueMaxWaiting = Number(POTHOLES_QUEUE_MAX_WAITING) || 10;
-
-// The pull request or branch this deployment came from, so the banner can
-// link back to it. Heroku sets these config vars on review apps only, so
-// production and local runs show the banner without a link.
-const { url: reviewAppUrl, label: reviewAppLabel } = getReviewAppSource() || {};
 
 // The queue lives in this process: one Chromium at a time, in-memory state.
 // A restart loses queued/running jobs, and polling them then 404s.
@@ -319,7 +336,7 @@ app.post(
     limit: '1mb',
   }),
   (req, res) => {
-    if (!config.sentry.dsn) {
+    if (!config.sentry.enabled) {
       res.sendStatus(404);
       return;
     }
@@ -872,11 +889,13 @@ app.get('/{*splat}', async (req, res, next) => {
     data.app = {
       apiUrl: config.api.clientUrl,
       commitHash,
-      sentryDsn: config.sentry.dsn,
+      sentryDsn: config.sentry.enabled ? config.sentry.dsn : undefined,
       parseServerUrl: PARSE_SERVER_URL,
       showParseServerBanner,
       reviewAppUrl,
       reviewAppLabel,
+      reviewAppBranch,
+      reviewAppPrUrl,
       // The session cookie is HttpOnly, so the client cannot read it; this is
       // how hydration learns the request was logged in.
       sessionPresent,

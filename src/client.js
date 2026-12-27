@@ -21,16 +21,19 @@ import App from './components/App.js';
 import createFetch from './createFetch.js';
 import history from './history.js';
 import updateMeta from './DOMUtils.js';
+import reviewAppSentryFields from './reviewAppSentryFields.js';
 import router from './router.js';
 
-// Errors, unhandled rejections, and console logs go to Sentry. The DSN is
-// public by design (it ships in this bundle); leave it unset to disable.
-if (window.App.sentryDsn) {
+// Sentry receives errors, unhandled rejections, and console logs in
+// production builds only. A development build keeps its console output in
+// the browser. The DSN is public by design (it ships in this bundle); leave
+// it unset to disable.
+if (!__DEV__ && window.App.sentryDsn) {
   Sentry.init({
     dsn: window.App.sentryDsn,
     // The build pins the release so it matches the uploaded source maps.
     release: process.env.SENTRY_RELEASE || window.App.commitHash,
-    environment: __DEV__ ? 'development' : 'production',
+    environment: 'production',
     // Content blockers drop requests to Sentry's own domain, so the SDK
     // sends its envelopes through this app instead (src/server.js).
     tunnel: '/monitoring',
@@ -41,6 +44,15 @@ if (window.App.sentryDsn) {
       }),
     ],
   });
+  const reviewAppFields = reviewAppSentryFields({
+    branch: window.App.reviewAppBranch,
+    prUrl: window.App.reviewAppPrUrl,
+  });
+  if (Object.keys(reviewAppFields).length > 0) {
+    // Tags show on issues. Attributes show on Sentry Logs.
+    Sentry.getGlobalScope().setTags(reviewAppFields);
+    Sentry.getGlobalScope().setAttributes(reviewAppFields);
+  }
 
   // The batch's grouping events: the raw data behind a correction, sent as an
   // attachment so the event's own field limits do not trim it. `Home` reaches

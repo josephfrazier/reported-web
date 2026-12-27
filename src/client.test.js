@@ -24,16 +24,45 @@ jest.mock('react-dom', () => ({
   },
 }));
 
-jest.mock('@sentry/browser', () => ({
-  __esModule: true,
-  init: jest.fn(),
-  consoleLoggingIntegration: jest.fn(),
-}));
+jest.mock('@sentry/browser', () => {
+  const scope = {
+    setTags: jest.fn(),
+    setAttributes: jest.fn(),
+  };
+  return {
+    __esModule: true,
+    init: jest.fn(),
+    consoleLoggingIntegration: jest.fn(),
+    getGlobalScope: jest.fn(() => scope),
+  };
+});
 
 let history;
 
 function flushPromises() {
   return new Promise(resolve => setTimeout(resolve, 0));
+}
+
+function loadClientWith({ dev, sentryDsn, reviewAppBranch, reviewAppPrUrl }) {
+  // eslint-disable-next-line no-underscore-dangle
+  const previousDev = global.__DEV__;
+  // eslint-disable-next-line no-underscore-dangle
+  global.__DEV__ = dev;
+  window.App = { sentryDsn, reviewAppBranch, reviewAppPrUrl };
+  let sentry;
+  try {
+    jest.isolateModules(() => {
+      // eslint-disable-next-line global-require
+      sentry = require('@sentry/browser');
+      // eslint-disable-next-line global-require
+      require('./client.js');
+    });
+  } finally {
+    // eslint-disable-next-line no-underscore-dangle
+    global.__DEV__ = previousDev;
+    window.App = {};
+  }
+  return sentry;
 }
 
 beforeAll(async () => {
@@ -81,4 +110,46 @@ test('handles a location change after the initial render', async () => {
   );
   expect(ReactDOM.render).toHaveBeenCalledTimes(1);
   expect(ReactDOM.hydrate).not.toHaveBeenCalled();
+});
+
+test('keeps a development build out of Sentry when the server sends a DSN', () => {
+  const sentry = loadClientWith({
+    dev: true,
+    sentryDsn: 'https://public@example.com/1',
+  });
+
+  expect(sentry.init).not.toHaveBeenCalled();
+});
+
+test('initializes Sentry in a production build when the server sends a DSN', () => {
+  const sentry = loadClientWith({
+    dev: false,
+    sentryDsn: 'https://public@example.com/1',
+  });
+
+  expect(sentry.init).toHaveBeenCalledWith(
+    expect.objectContaining({
+      dsn: 'https://public@example.com/1',
+      environment: 'production',
+    }),
+  );
+  expect(sentry.getGlobalScope().setTags).not.toHaveBeenCalled();
+});
+
+test('tags a review app in Sentry with its branch and PR link', () => {
+  const sentry = loadClientWith({
+    dev: false,
+    sentryDsn: 'https://public@example.com/1',
+    reviewAppBranch: 'sentry-review-app-tags',
+    reviewAppPrUrl: 'https://github.com/josephfrazier/reported-web/pull/1246',
+  });
+
+  expect(sentry.getGlobalScope().setTags).toHaveBeenCalledWith({
+    heroku_branch: 'sentry-review-app-tags',
+    heroku_pr: 'https://github.com/josephfrazier/reported-web/pull/1246',
+  });
+  expect(sentry.getGlobalScope().setAttributes).toHaveBeenCalledWith({
+    heroku_branch: 'sentry-review-app-tags',
+    heroku_pr: 'https://github.com/josephfrazier/reported-web/pull/1246',
+  });
 });

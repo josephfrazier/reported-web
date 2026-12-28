@@ -9530,10 +9530,10 @@ micromatch@^4.0.4, micromatch@^4.0.5:
     braces "^3.0.3"
     picomatch "^2.3.1"
 
-mime-bytes@^0.33.0:
-  version "0.33.0"
-  resolved "https://registry.yarnpkg.com/mime-bytes/-/mime-bytes-0.33.0.tgz#5cb7da5cf51941216b98fdf776de2dc3417783fe"
-  integrity sha512-emVdYtii+gojiQSb8e1JtrQqngXuaQjE15pTRj0cOix+RsT9QV5tHznNdZ6RxBSR4nT0fO7naW5rgeE6F8eOgg==
+mime-bytes@^0.34.3:
+  version "0.34.3"
+  resolved "https://registry.yarnpkg.com/mime-bytes/-/mime-bytes-0.34.3.tgz#1afd79588556c64389ce6eefb8ec9b06b6e7569b"
+  integrity sha512-6Q0WIfSkrFm4T0XLMat4TgjoIv6AJ7FN7pZRpoNTZsYWRpPJwMQP5kzCxy8ddrx7vwEr1YPDJca8ldSpmJgLcg==
 
 mime-db@1.52.0:
   version "1.52.0"

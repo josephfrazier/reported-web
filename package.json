@@ -121,7 +121,7 @@
     "eslint-plugin-react": "^7.37.5",
     "fake-indexeddb": "6.2.9",
     "file-loader": "^2.0.0",
-    "glob": "^14.0.6",
+    "glob": "^15.0.14",
     "identity-obj-proxy": "^3.0.0",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
